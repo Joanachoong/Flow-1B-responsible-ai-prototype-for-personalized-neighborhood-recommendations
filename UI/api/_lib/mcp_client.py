@@ -6,8 +6,11 @@ and data lookups happen there; this file only starts it, calls a tool and return
 How the server is reached, in order:
   1. Tests can set `_server_override` to an in-process MCPServer instance.
   2. If MCP_SERVER_URL is set, connect to a remote server over Streamable HTTP.
-  3. Otherwise (the default for local runs), launch the server from the repo's src/ folder
-     as a subprocess over stdio:  python -m flow_neighborhoods.mcp_server
+  3. If the bundled copy in api/_engine/ exists (made by scripts/sync_engine.py), run that
+     server in this process. This is the path used on Vercel: the function only contains
+     files under UI/, so ../src and ../data are not there.
+  4. Otherwise (a repo checkout without the bundle), launch the server from the repo's src/
+     folder as a subprocess over stdio:  python -m flow_neighborhoods.mcp_server
 """
 
 import asyncio
@@ -30,6 +33,8 @@ DEFAULT_TIMEOUT_S = 15.0  # includes starting the server process (~1 s) and load
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SRC_DIR = REPO_ROOT / "src"
 DATA_DIR = REPO_ROOT / "data"
+# Copy of src/ and data/ inside UI/, made by scripts/sync_engine.py (deployed with the function).
+BUNDLED_DIR = Path(__file__).resolve().parents[1] / "_engine"
 
 
 class McpNotConfigured(RuntimeError):
@@ -48,12 +53,34 @@ def _local_server_available() -> bool:
     return (SRC_DIR / "flow_neighborhoods" / "mcp_server.py").is_file()
 
 
+def _bundled_server_available() -> bool:
+    return (BUNDLED_DIR / "src" / "flow_neighborhoods" / "mcp_server.py").is_file()
+
+
 def is_configured() -> bool:
     return (
         _server_override is not None
         or bool(os.getenv("MCP_SERVER_URL", "").strip())
+        or _bundled_server_available()
         or _local_server_available()
     )
+
+
+_bundled_server: Any = None
+
+
+def _in_process_server() -> Any:
+    """The bundled MCP server, created once per process so warm requests reuse loaded data."""
+    global _bundled_server
+    if _bundled_server is None:
+        src = str(BUNDLED_DIR / "src")
+        if src not in sys.path:
+            sys.path.insert(0, src)
+        from flow_neighborhoods.mcp_server import create_server
+
+        data = os.getenv("FLOW_DATA_DIR", "").strip() or str(BUNDLED_DIR / "data")
+        _bundled_server = create_server(data)
+    return _bundled_server
 
 
 def _parse_result(result: Any) -> Any:
@@ -147,6 +174,10 @@ async def _call(name: str, arguments: dict[str, Any]) -> Any:
         async with create_mcp_http_client(headers=headers) as http:
             async with Client(streamable_http_client(url, http_client=http)) as client:
                 return _parse_result(await client.call_tool(name, arguments))
+
+    if _bundled_server_available():
+        async with Client(_in_process_server()) as client:
+            return _parse_result(await client.call_tool(name, arguments))
 
     if not _local_server_available():
         raise McpNotConfigured("MCP server not found: set MCP_SERVER_URL or run from the repo checkout.")

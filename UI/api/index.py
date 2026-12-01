@@ -16,7 +16,7 @@ from fastapi import FastAPI, Request  # noqa: E402
 from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 
-from _lib import engine_adapter, mcp_client  # noqa: E402
+from _lib import engine_adapter, mcp_client, policy_gate  # noqa: E402
 from _lib.chat_agent import extract_preferences, summarize  # noqa: E402
 from _lib.models import (  # noqa: E402
     ChatRequest,
@@ -106,10 +106,22 @@ async def zip_details(body: ZipDetailsRequest) -> ZipResult:
 
 @app.post("/api/py/chat", response_model=ChatResponse)
 async def chat(body: ChatRequest) -> ChatResponse:
+    latest = next((m.content for m in reversed(body.messages) if m.role == "user"), "")
+    refusal = policy_gate.check(latest)
+    if refusal:
+        # Refuse before the engine is called: recommend never sees a prohibited request.
+        return ChatResponse(reply=refusal.reply, understoodFilters={}, results=[], meta=Meta())
     prefs, _parser = await extract_preferences(body.messages, body.context)
     results, meta = await _score(prefs)
+    reply = summarize(prefs, len(results))
+    unused = policy_gate.unused_criteria(latest)
+    if unused:
+        reply += (
+            f" Note: I don't rank by {' or '.join(unused)}. Those are common proxies for who "
+            "lives in an area, so this tool leaves them out."
+        )
     return ChatResponse(
-        reply=summarize(prefs, len(results)),
+        reply=reply,
         understoodFilters=prefs.model_dump(exclude_none=True),
         results=results,
         meta=meta,

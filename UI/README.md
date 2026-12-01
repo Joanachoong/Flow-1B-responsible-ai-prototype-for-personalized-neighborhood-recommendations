@@ -61,11 +61,13 @@ Never put secrets in `NEXT_PUBLIC_*` variables.
 2. The framework is detected as Next.js ([vercel.json](vercel.json) pins it). `api/index.py` is deployed automatically as a Python function from [requirements.txt](requirements.txt).
 3. Add the environment variables above. For the first deploy, `NEXT_PUBLIC_USE_MOCK=true` gives a working demo URL straight away.
 4. Point the project at the branch you want to deploy, or merge `joana` into `main`.
+5. **Bundle the engine.** With Root Directory set to `UI`, the Python function contains only files under `UI/`, so `../src` and `../data` are missing on Vercel (the live site then answers "Recommendation engine not connected yet."). Run `python UI/scripts/sync_engine.py` and commit `UI/api/_engine/`. Re-run it whenever `src/` or `data/` changes.
+6. Set `NEXT_PUBLIC_USE_MOCK=false` for real recommendations, then redeploy. `/api/py/health` should show `"mcpConfigured": true`.
 
 ## How the UI connects to the MCP server
 
-[api/_lib/mcp_client.py](api/_lib/mcp_client.py) is the only file that talks to MCP. It launches
-`python -m flow_neighborhoods.mcp_server` from the repo root (with `src/` on `PYTHONPATH`) and calls:
+[api/_lib/mcp_client.py](api/_lib/mcp_client.py) is the only file that talks to MCP. On Vercel (and locally, once the bundle exists) it runs the bundled server in `api/_engine/` in the same process. Without the bundle, it launches
+`python -m flow_neighborhoods.mcp_server` from the repo root (with `src/` on `PYTHONPATH`). Either way it calls:
 
 | UI route | MCP tool | What the UI sends |
 |---|---|---|

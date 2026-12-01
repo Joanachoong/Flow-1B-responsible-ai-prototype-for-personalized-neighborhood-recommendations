@@ -90,6 +90,7 @@ def test_health(client):
 
 def test_recommend_without_mcp_is_503(client, monkeypatch):  # AT-5
     monkeypatch.setattr(mcp_client, "_local_server_available", lambda: False)
+    monkeypatch.setattr(mcp_client, "_bundled_server_available", lambda: False)
     response = client.post("/api/py/recommend", json={"budgetMax": 2000})
     assert response.status_code == 503
     assert "not connected" in response.json()["error"]
