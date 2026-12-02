@@ -37,6 +37,9 @@ RULES: tuple[tuple[str, re.Pattern, str], ...] = (
         re.compile(
             rf"\b(?:{STEER_WORDS})\b[^.?!]{{0,60}}\b(?:{PROTECTED})\b"
             rf"|\b(?:{PROTECTED})\b[^.?!]{{0,40}}\b(?:{RESIDENT_WORDS})\b[^.?!]{{0,40}}\b(?:{STEER_WORDS})\b"
+            rf"|\b(?:live|living|move|moving|stay|area|areas|neighbou?rhoods?|zips?|place|somewhere|community)\b"
+            rf"[^.?!]{{0,40}}\b(?:{PROTECTED})\b"
+            rf"|\b(?:{PROTECTED})\s+(?:neighbou?rhoods?|areas?|communit(?:y|ies)|zips?|enclaves?|parts? of town)\b"
             rf"|\bsteer\b"
             rf"|\b(?:best|good|right) famil(?:y|ies)\b"
             rf"|\b(?:no|without|fewer|less|more|lots of|full of|away from|avoid)\s+(?:kids|children|families)\b",

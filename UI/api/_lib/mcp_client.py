@@ -26,6 +26,7 @@ from mcp import Client
 
 # Tools exposed by src/flow_neighborhoods/mcp_server.py.
 RECOMMEND = "recommend"
+RANK_ALL = "rank_all"  # every in-budget ZIP, same scoring as recommend (no top-5 cut-off)
 AREA_STATS = "area_stats"
 
 DEFAULT_TIMEOUT_S = 15.0  # includes starting the server process (~1 s) and loading the data

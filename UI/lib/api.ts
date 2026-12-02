@@ -66,6 +66,16 @@ export function recommend(prefs: Preferences, opts: { presetId?: string } = {}):
   return post<RecommendResponse>("/api/py/recommend", prefs);
 }
 
+/** Live count of zips that fit the filters (before Apply). Mock mode: the budget filter only. */
+export async function matchCount(prefs: Preferences): Promise<{ matched: number; total: number }> {
+  if (USE_MOCK) {
+    const pool = await mockJson<RecommendResponse>("/mock/recommend.json");
+    const fits = pool.results.filter((r) => (medianRent(r.features) ?? Infinity) <= prefs.budgetMax);
+    return { matched: fits.length, total: pool.meta.zipsScored };
+  }
+  return post<{ matched: number; total: number }>("/api/py/match-count", prefs);
+}
+
 export async function zipDetails(zip: string, prefs: Preferences): Promise<ZipResult> {
   if (USE_MOCK) {
     await delay(250);

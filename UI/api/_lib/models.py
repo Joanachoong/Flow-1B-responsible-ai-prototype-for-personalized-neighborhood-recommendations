@@ -33,6 +33,8 @@ class Preferences(BaseModel):
     # Optional context from the onboarding survey (not used for hard filtering).
     householdSize: int | None = Field(None, ge=1, le=10)
     bathrooms: int | None = Field(None, ge=1, le=5)
+    # Neighborhood names to be close to ("near Coconut Grove"); the engine's `near` input.
+    near: list[str] | None = Field(None, max_length=3)
 
 
 class ZipFeature(BaseModel):
@@ -63,12 +65,23 @@ class ZipResult(BaseModel):
 class Meta(BaseModel):
     zipsScored: int = 0
     matched: int = 0
+    # What the engine actually ranked on, e.g. ["Transit · nice to have", "2-bedroom rent"].
+    drivers: list[str] = Field(default_factory=list)
+
+
+class ScoreEntry(BaseModel):
+    rank: int
+    score: float
 
 
 class RecommendResponse(BaseModel):
     results: list[ZipResult]
     appliedFilters: dict[str, Any]
     meta: Meta = Field(default_factory=Meta)
+    # In-budget ZIPs ranked after the top results (ranks 6..25), with data and reasons.
+    others: list[ZipResult] = Field(default_factory=list)
+    # Rank and score of EVERY in-budget ZIP, for map shading and tooltips.
+    allScores: dict[str, ScoreEntry] = Field(default_factory=dict)
 
 
 class ZipDetailsRequest(BaseModel):
@@ -94,3 +107,6 @@ class ChatResponse(BaseModel):
     understoodFilters: dict[str, Any]
     results: list[ZipResult]
     meta: Meta = Field(default_factory=Meta)
+    # "llm" or "rules"/"template": shows whether Gemini actually handled this turn.
+    parsedBy: str | None = None
+    writtenBy: str | None = None

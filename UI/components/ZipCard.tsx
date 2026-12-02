@@ -6,8 +6,9 @@ import MatchIcon from "./MatchIcon";
 
 interface Props {
   result: ZipResult;
-  /** compact = ranked list row on the Map (MAP-5); full = chat card with data + reason (CHAT-3) */
-  variant?: "compact" | "full";
+  /** compact = ranked list row on the Map (MAP-5); full = chat card with data + reason (CHAT-3);
+   *  open = the Map's top results, shown already expanded (data + reason) and selectable */
+  variant?: "compact" | "full" | "open";
   selected?: boolean;
   onSelect?: (zip: string) => void;
   /** CHAT-5: link to the Map with filters applied and this zip selected */
@@ -16,13 +17,15 @@ interface Props {
   swatch?: string;
 }
 
-export function RankBadge({ rank, swatch }: { rank: number; swatch?: string }) {
+/** Rank bubble. #1 is green so the best match stands out. */
+export function RankBadge({ rank }: { rank: number; swatch?: string }) {
   return (
-    <span className="relative grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ink text-sm font-semibold text-paper">
+    <span
+      className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-sm font-semibold text-paper ${
+        rank === 1 ? "bg-[var(--color-top)] ring-2 ring-[var(--color-top)]/25" : "bg-ink"
+      }`}
+    >
       {rank > 0 ? rank : "–"}
-      {swatch && (
-        <span className="absolute -right-0.5 -bottom-0.5 h-3 w-3 rounded-full border-2 border-paper" style={{ background: swatch }} />
-      )}
     </span>
   );
 }
@@ -32,13 +35,13 @@ export default function ZipCard({ result, variant = "compact", selected, onSelec
   const rent = medianRent(result.features);
   const header = (
     <div className="flex items-center gap-3">
-      <RankBadge rank={result.rank} swatch={swatch} />
+      <RankBadge rank={result.rank} />
       <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2">
-          <span className="font-medium text-ink">{result.zip}</span>
-          <span className="truncate text-sm text-muted">{result.neighborhood}</span>
+        <div className="truncate font-medium text-ink">{result.neighborhood || result.zip}</div>
+        <div className="text-xs text-faint">
+          {result.zip}
+          {rent !== null && <> · Rent ~{formatUsd(rent)}/mo</>}
         </div>
-        {rent !== null && <div className="text-xs text-faint">Median rent {formatUsd(rent)}/mo</div>}
       </div>
       <div className="text-right">
         <div className="font-display text-xl leading-none text-ink">{Math.round(result.score)}</div>
@@ -46,6 +49,39 @@ export default function ZipCard({ result, variant = "compact", selected, onSelec
       </div>
     </div>
   );
+
+  if (variant === "open") {
+    return (
+      <article
+        className={`rounded-xl border bg-paper p-3 transition ${
+          selected ? "border-ink shadow-sm" : "border-sand hover:border-faint"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => onSelect?.(result.zip)}
+          aria-pressed={selected}
+          className="w-full text-left"
+          title="Show on the map"
+        >
+          {header}
+        </button>
+        <ul className="mt-2.5 space-y-1">
+          {result.features
+            .filter((f) => f.key !== "median_rent")
+            .slice(0, 5)
+            .map((f) => (
+              <li key={f.key} className="flex items-center gap-2 text-xs">
+                <MatchIcon match={f.match} />
+                <span className="text-muted">{f.label}</span>
+                <span className="ml-auto font-medium tabular-nums text-ink">{formatFeatureValue(f)}</span>
+              </li>
+            ))}
+        </ul>
+        {result.reason && <p className="mt-2.5 text-[13px] leading-relaxed text-ink/90">{result.reason}</p>}
+      </article>
+    );
+  }
 
   if (variant === "compact") {
     return (

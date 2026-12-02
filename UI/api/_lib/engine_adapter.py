@@ -5,6 +5,7 @@ scores, rents and contributions all come unchanged from the engine's `recommend`
 `area_stats` tools.
 """
 
+import re
 from typing import Any
 
 from .models import Meta, Preferences, ZipFeature, ZipResult
@@ -24,10 +25,16 @@ TAG_LABELS = {
 
 
 def _priority(weight: int) -> int | None:
-    """UI slider 0-5 -> engine priority 1-3 (0 = not asked for)."""
+    """UI slider 0-5 -> engine priority 1-3 (0 = not asked for).
+
+    The default slider value (3) maps to the lowest priority, so untouched defaults can't
+    outweigh what the user actually asked for (a quiet vibe, pets, a neighborhood). Before,
+    the defaults for transit and walkability counted as much as an explicit request, and most
+    searches returned the same downtown ZIPs.
+    """
     if weight <= 0:
         return None
-    return 1 if weight <= 2 else 2 if weight <= 4 else 3
+    return 1 if weight <= 3 else 2 if weight == 4 else 3
 
 
 def to_recommend_args(prefs: Preferences) -> dict[str, Any]:
@@ -47,14 +54,42 @@ def to_recommend_args(prefs: Preferences) -> dict[str, Any]:
         weights["social"] = 3 if prefs.vibe == 5 else 2
     if prefs.petFriendly:
         weights["pet_friendly"] = 2
-    return {
+    if not weights:  # the engine needs at least one priority; transit is the neutral fallback
+        weights["transit"] = 1
+    args = {
         "budget_max": prefs.budgetMax,
         "household": "with_co_leaser" if (prefs.householdSize or 1) >= 2 else "alone",
         "housing_preference": "own_apartment",
         "tags": list(weights),
         "weights": weights,
         "k": min(prefs.topN, MAX_K),
+        # Unit size for the rent filter (0 studio, 1, 2, 3 = 3+). Before, the engine only knew
+        # household size, so changing bedrooms on the map did nothing.
+        "bedrooms": prefs.bedrooms,
     }
+    if prefs.near:
+        args["near"] = list(prefs.near)[:3]
+        args["weights"] = {**weights, "near": 3}  # a named neighborhood is an explicit request
+    return args
+
+
+PRIORITY_WORDS = {1: "nice to have", 2: "important", 3: "top priority"}
+UNIT_WORDS = {0: "studio", 1: "1-bedroom", 2: "2-bedroom", 3: "3-bedroom", 4: "4-bedroom"}
+
+
+def describe_drivers(args: dict[str, Any]) -> list[str]:
+    """Plain-English list of what the engine ranked on for these arguments (no scoring here)."""
+    drivers = []
+    for tag, weight in sorted((args.get("weights") or {}).items(), key=lambda kv: -kv[1]):
+        label = TAG_LABELS.get(tag, tag)
+        if tag == "near" and args.get("near"):
+            label = "Near " + " / ".join(args["near"])
+        drivers.append(f"{label} · {PRIORITY_WORDS.get(weight, weight)}")
+    if args.get("bedrooms") is not None:
+        drivers.append(f"Rent for a {UNIT_WORDS.get(args['bedrooms'], 'unit')}")
+    if "pet_friendly" in (args.get("weights") or {}):
+        drivers = [d.replace("Pet-friendly · important", "Pet-friendly (no data yet, no effect)") for d in drivers]
+    return drivers
 
 
 def _match(value: float | None) -> str:
@@ -70,10 +105,19 @@ def _percent(value: float | None) -> float | None:
 
 def from_recommend_item(item: dict[str, Any]) -> ZipResult:
     """One entry of recommend.results -> ZipResult."""
+    # e.g. "HUD Small Area Fair Market Rent, 2-bedroom" -> "Rent benchmark (HUD 2BR)"
+    basis = str(item.get("rent_basis") or "")
+    size = re.search(r"(\d)-bedroom", basis)
+    rent_label = (
+        f"Rent benchmark (HUD {size.group(1)}BR)" if size
+        else "Rent benchmark (HUD studio)" if "studio" in basis.lower()
+        else "Rent per bedroom (co-living)" if "listing" in basis.lower()
+        else "Rent benchmark"
+    )
     features = [
         ZipFeature(
             key="median_rent",
-            label="Rent benchmark (HUD 1BR)",
+            label=rent_label,
             value=item.get("rent_usd"),
             unit="$/mo",
             match="yes",  # the engine only returns in-budget ZIPs
@@ -92,11 +136,28 @@ def from_recommend_item(item: dict[str, Any]) -> ZipResult:
                 contribution=_percent(pref.get("contribution")) or 0.0,
             )
         )
+    # Transit service (Miami-Dade GTFS). Shown, not scored. Raw stop counts are left out: every
+    # bus stop inside the ZIP counts, one per side of the street, so a big suburban ZIP can show
+    # 120 "stops" while Downtown shows 36. Routes and the typical wait say more to a renter.
     transit = item.get("transit_service") or {}
-    if transit.get("transit_stops") is not None:
+    if transit.get("routes") is not None:
+        rail = [name for key, name in (("metrorail_routes", "Metrorail"), ("metromover_routes", "Metromover"))
+                if transit.get(key)]
         features.append(
-            ZipFeature(key="transit_stops", label="Transit stops", value=int(transit["transit_stops"]),
-                       unit="stops", match="partial", contribution=0.0)
+            ZipFeature(key="transit_routes", label="Bus & rail lines",
+                       value=f"{int(transit['routes'])} lines" + (f" incl. {' & '.join(rail)}" if rail else ""),
+                       match="partial", contribution=0.0)
+        )
+    if transit.get("weekday_median_headway_minutes") is not None:
+        features.append(
+            ZipFeature(key="transit_wait", label="Typical weekday wait",
+                       value=f"~{round(float(transit['weekday_median_headway_minutes']))} min",
+                       match="partial", contribution=0.0)
+        )
+    if item.get("distance_miles") is not None:
+        features.append(
+            ZipFeature(key="distance", label="Distance to your area", value=f"{item['distance_miles']} mi",
+                       match="partial", contribution=0.0)
         )
     return ZipResult(
         zip=item["zip"],

@@ -82,10 +82,13 @@ def client(monkeypatch):
     return TestClient(index.app)
 
 
-def test_health(client):
+def test_health(client, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)  # a local .env may have loaded a real key
     body = client.get("/api/py/health").json()
     # The repo's src/ MCP server is found automatically, so the engine counts as configured.
-    assert body == {"status": "ok", "mcpConfigured": True, "llmConfigured": False}
+    assert {k: body[k] for k in ("status", "mcpConfigured", "llmConfigured")} == {
+        "status": "ok", "mcpConfigured": True, "llmConfigured": False
+    }
 
 
 def test_recommend_without_mcp_is_503(client, monkeypatch):  # AT-5
@@ -112,12 +115,15 @@ def test_recommend_through_mcp(client, monkeypatch):
     assert [r["zip"] for r in body["results"]] == ["33145", "33010"]  # engine order, unchanged
     assert [r["rank"] for r in body["results"]] == [1, 2]
     assert [r["score"] for r in body["results"]] == [90.0, 85.0]  # engine 0-1 score shown as /100
-    assert body["results"][0]["reason"].startswith("Silver Bluff ranks #1")
+    reason = body["results"][0]["reason"]  # written from the engine's values for this zip
+    assert "Silver Bluff" in reason and "$1,850/mo" in reason and "$2,000 budget" in reason
     assert body["appliedFilters"]["budgetMax"] == 2000
-    assert body["meta"] == {"zipsScored": 3, "matched": 2}
+    assert body["meta"]["zipsScored"] == 3 and body["meta"]["matched"] == 2
+    assert "Rent for a 1-bedroom" in body["meta"]["drivers"]  # what the engine ranked on, in words
     sent = server.calls[0]
     assert sent["budget_max"] == 2000 and sent["household"] == "alone" and sent["k"] == 5
-    assert sent["weights"] == {"transit": 2, "walkable": 2, "quiet": 2, "pet_friendly": 2}
+    # Default sliders (3) are the lowest priority, so explicit asks (quiet, pets) outweigh them.
+    assert sent["weights"] == {"transit": 1, "walkable": 1, "quiet": 2, "pet_friendly": 2}
 
 
 def test_empty_result_is_200(client, monkeypatch):  # AT-4

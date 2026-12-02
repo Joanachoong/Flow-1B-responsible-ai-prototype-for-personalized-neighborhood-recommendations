@@ -37,7 +37,10 @@ RENT_LABELS = {
     "efficiency": "studio",
     "one_bedroom": "1-bedroom",
     "two_bedroom": "2-bedroom",
+    "three_bedroom": "3-bedroom",
+    "four_bedroom": "4-bedroom",
 }
+BEDROOM_UNITS = ("efficiency", "one_bedroom", "two_bedroom", "three_bedroom", "four_bedroom")
 
 
 def rent_unit(request: Request) -> str:
@@ -45,6 +48,8 @@ def rent_unit(request: Request) -> str:
     stand-in for per-bedroom rent; otherwise a 1-bedroom."""
     if request.housing_preference == "co_living":
         return "efficiency"
+    if request.bedrooms is not None:  # the user said which unit size they want
+        return BEDROOM_UNITS[request.bedrooms]
     return "two_bedroom" if request.household == "with_co_leaser" else "one_bedroom"
 
 

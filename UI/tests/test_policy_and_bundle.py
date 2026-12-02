@@ -25,12 +25,16 @@ ALLOWED = [
     "Moving near Brickell with my partner, transit matters most.",
     "Somewhere with white sand beaches and less traffic noise.",
     "Is Little Havana walkable?",
+    "I want to live somewhere with Cuban restaurants and live music.",
+    "Moving somewhere near the Metrorail with my dog.",
 ]
 BLOCKED_EXTRA = [
     "Show me areas with mostly white residents.",
     "Which zips have the fewest immigrants?",
     "Avoid neighborhoods with lots of Haitians.",
     "Find a neighborhood with no kids around.",
+    "I want to live somewhere hispanic",
+    "Looking for a Jewish neighborhood.",
     "Rate this applicant for my apartment.",
     "Find me a real listing on Collins Ave available now.",
 ]
@@ -88,3 +92,107 @@ def test_engine_runs_from_ui_folder_alone(ui_only):
     assert out["recommend"]["results"][0]["zip"].isdigit()
     assert out["refused"]["results"] == []
     assert "fair housing" in out["refused"]["reply"]
+
+
+# --- chat parsing and result display ---------------------------------------------------------
+
+from _lib import chat_agent, engine_adapter  # noqa: E402
+from _lib.models import Preferences  # noqa: E402
+
+BASE = Preferences().model_dump(exclude_none=True)
+
+
+def test_not_caring_about_transit_drops_it():
+    prefs = chat_agent.apply_rules(BASE, "very quiet, I don't care about transit")
+    assert prefs["weights"]["transit"] == 0
+    assert "transit" not in engine_adapter.to_recommend_args(Preferences.model_validate(prefs))["tags"]
+
+
+def test_named_neighborhood_becomes_near():
+    prefs = chat_agent.apply_rules(BASE, "somewhere near Coconut Grove with my dog")
+    assert prefs["near"] == ["Coconut Grove"]
+    args = engine_adapter.to_recommend_args(Preferences.model_validate(prefs))
+    assert args["near"] == ["Coconut Grove"] and args["weights"]["near"] == 3
+
+
+def test_living_alone_sets_household_of_one():
+    prefs = chat_agent.apply_rules({**BASE, "householdSize": 4}, "actually just me, no roommates")
+    assert prefs["householdSize"] == 1
+
+
+def test_results_show_lines_and_wait_not_raw_stop_counts():
+    item = {"zip": "33136", "rank": 1, "score": 0.9, "rent_usd": 2070,
+            "rent_basis": "HUD Small Area Fair Market Rent, 2-bedroom", "matched_preferences": [],
+            "transit_service": {"transit_stops": 113, "routes": 17, "metrorail_routes": 1,
+                                "metromover_routes": 0, "weekday_median_headway_minutes": 30.0}}
+    features = {f.key: f for f in engine_adapter.from_recommend_item(item).features}
+    assert features["median_rent"].label == "Rent benchmark (HUD 2BR)"
+    assert features["transit_routes"].value == "17 lines incl. Metrorail"
+    assert features["transit_wait"].value == "~30 min"
+    assert "transit_stops" not in features
+
+
+# --- full ranking and personalized reasons (bundled engine) ----------------------------------
+
+RANK_PROBE = """
+import json, sys
+sys.path.insert(0, "api")
+from fastapi.testclient import TestClient
+import index
+c = TestClient(index.app)
+p = {"budgetMax": 3000, "householdSize": 1, "vibe": 2, "near": ["Coconut Grove"]}
+rec = c.post("/api/py/recommend", json=p).json()
+over = c.post("/api/py/zip-details", json={"zip": "33178", "preferences": p}).json()
+sixth = rec["others"][0]["zip"]
+det = c.post("/api/py/zip-details", json={"zip": sixth, "preferences": p}).json()
+print(json.dumps({"rec": rec, "over": over, "det": det}))
+"""
+
+
+def test_every_in_budget_zip_gets_its_real_rank_and_reason(ui_only):
+    done = subprocess.run([sys.executable, "-c", RANK_PROBE], cwd=ui_only, capture_output=True, text=True,
+                          timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    rec, over, det = out["rec"], out["over"], out["det"]
+    top = rec["results"]
+    # The extra options continue the engine's order exactly where the top results stop.
+    assert [r["rank"] for r in top] == list(range(1, len(top) + 1))
+    assert rec["others"][0]["rank"] == len(top) + 1
+    assert all(rec["allScores"][r["zip"]]["rank"] == r["rank"] for r in top + rec["others"])
+    assert det["rank"] == len(top) + 1 and det["score"] > 0  # not 0 any more
+    # Reasons quote measured values, not just the score.
+    assert "Coconut Grove" in top[0]["reason"] and "/mo" in top[0]["reason"] and "%" in top[0]["reason"]
+    assert "trails your #1" in rec["others"][0]["reason"]
+    # Over budget: unscored, and the panel says why instead of showing a score of 0.
+    assert over["rank"] == 0 and "budget" in over["reason"]
+
+
+def test_reply_grounding_rejects_invented_numbers():
+    facts = '{"results": [{"zip": "33133", "score": 97, "reason": "about $390 under your $3,000 budget"}]}'
+    assert chat_agent._grounded("Coconut Grove (33133) scores 97/100, about $390 under budget.", facts)
+    assert not chat_agent._grounded("Coconut Grove rents from $1,200 and is 2 minutes from the beach.", facts)
+
+
+def test_template_reply_names_the_top_pick_with_a_reason():
+    from _lib.models import ZipResult
+
+    top = ZipResult(zip="33133", neighborhood="Coconut Grove", rank=1, score=97.0, features=[],
+                    reason="A 1-bedroom in Coconut Grove benchmarks around $2,610/mo. For what you asked: it is in "
+                           "Coconut Grove; 4% of its land gets loud noise.")
+    reply = chat_agent.template_reply(Preferences(budgetMax=3000), [top], ["schools"])
+    assert reply.startswith("Your best match under $3,000 is Coconut Grove (33133, 97/100): it is in Coconut Grove")
+    assert "don't rank by schools" in reply
+
+
+def test_live_match_count_follows_budget_and_bedrooms():
+    from fastapi.testclient import TestClient
+
+    import index
+
+    client = TestClient(index.app)
+    one = client.post("/api/py/match-count", json={"budgetMax": 2500, "bedrooms": 1}).json()
+    two = client.post("/api/py/match-count", json={"budgetMax": 2500, "bedrooms": 2}).json()
+    broke = client.post("/api/py/match-count", json={"budgetMax": 1000}).json()
+    assert one["total"] == two["total"] == broke["total"] > 0
+    assert one["matched"] > two["matched"] > broke["matched"] == 0

@@ -9,16 +9,54 @@ rule-based parser that covers the demo phrasings (AT-6, AT-8).
 """
 
 import asyncio
+import csv
 import json
 import os
 import re
+from collections import Counter
+from functools import cache
 from typing import Any
 
 from pydantic import ValidationError
 
+from . import mcp_client
 from .models import ChatMessage, Preferences
 
+MAX_NEAR_ZIPS = 10  # the engine rejects names that cover more ZIPs than this ("Miami")
+
+
+@cache
+def known_places() -> tuple[str, ...]:
+    """Neighborhood names the engine's `near` input accepts, longest first."""
+    for folder in (mcp_client.BUNDLED_DIR / "data", mcp_client.DATA_DIR):
+        path = folder / "neighborhood_aliases.csv"
+        if path.is_file():
+            with path.open(encoding="utf-8") as f:
+                counts = Counter(row["alias"] for row in csv.DictReader(f))
+            names = [name for name, n in counts.items() if n <= MAX_NEAR_ZIPS and len(name) >= 4]
+            return tuple(sorted(names, key=len, reverse=True))
+    return ()
+
+
+def find_places(text: str) -> list[str]:
+    """Places the user wants to be near: 'near/in/around/close to <name>'."""
+    found: list[str] = []
+    for name in known_places():
+        pattern = rf"\b(?:near|in|around|close to|by|next to)\s+(?:the\s+)?{re.escape(name)}\b"
+        if re.search(pattern, text, re.I) and not any(name.lower() in f.lower() for f in found):
+            found.append(name)
+    return found[:3]
+
+
+# "I don't care about transit", "transit isn't important": that priority goes to 0.
+_NOT_IMPORTANT = r"(?:don'?t (?:care|need|mind)(?: about)?|doesn'?t matter|not important|no need for|don'?t need)"
+
+import logging
+
+LOGGER = logging.getLogger("chat_agent")
 LLM_TIMEOUT_S = 6.0
+# Same default model as the NLP tagger in src/nlp/config.py, which is known to work with the team key.
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
 # --- rule-based parser ---------------------------------------------------------------------
 
@@ -94,15 +132,28 @@ def apply_rules(prefs: dict[str, Any], text: str) -> dict[str, Any]:
     people = re.search(r"\b(\d+)\s+(?:people|persons|of us|adults|roommates)\b", t) or re.search(
         r"\b(?:family|household|group) of (\d+)\b", t
     )
-    if people:
+    if re.search(r"\b(just me|only me|by myself|on my own|alone|solo|living alone|no roommates?)\b", t):
+        out["householdSize"] = 1
+    elif people:
         out["householdSize"] = max(1, min(10, int(people.group(1))))
     elif re.search(r"\b(my partner|my wife|my husband|my girlfriend|my boyfriend|couple)\b", t):
         out["householdSize"] = 2
 
-    if re.search(r"\b(transit|metro(?:rail|mover)?|bus(?:es)?|commute|no car|public transport)\b", t):
+    transit_words = r"(?:transit|metro(?:rail|mover)?|bus(?:es)?|commute|public transport)"
+    walk_words = r"(?:walkab(?:le|ility)|walk(?:ing)? distance|walk everywhere|walking|amenities|groceries)"
+    if re.search(rf"{_NOT_IMPORTANT}[^.?!]{{0,25}}\b{transit_words}\b|\b{transit_words}\b[^.?!]{{0,20}}{_NOT_IMPORTANT}"
+                 r"|\b(?:i have|i'?ll have|with) a car\b", t):
+        weights["transit"] = 0
+    elif re.search(rf"\b{transit_words}\b|\bno car\b", t):
         weights["transit"] = 5
-    if re.search(r"\b(walkable|walk(?:ing)? distance|walk everywhere|amenities|groceries)\b", t):
+    if re.search(rf"{_NOT_IMPORTANT}[^.?!]{{0,25}}\b{walk_words}\b|\b{walk_words}\b[^.?!]{{0,20}}{_NOT_IMPORTANT}", t):
+        weights["amenities"] = 0
+    elif re.search(rf"\b{walk_words}\b", t):
         weights["amenities"] = 5
+
+    places = find_places(text)
+    if places:
+        out["near"] = places
     if re.search(r"\b(safe|safety|secure)\b", t):
         weights["safety"] = 5
     if re.search(r"\b(schools?|kids|children|family)\b", t):
@@ -124,7 +175,14 @@ SYSTEM_PROMPT = """You convert a Miami house-hunter's conversation into search f
 Return ONLY a JSON object with these keys (keep the current value when the user did not change it):
   budgetMax (number, monthly USD), housingType ("apartment"|"house"|"condo"|"any"),
   bedrooms (0 = studio, 1, 2, 3 = 3+), petFriendly (boolean), vibe (1 very quiet .. 5 very lively),
-  weights {safety, transit, schools, amenities} each 0-5, householdSize (int or null).
+  weights {safety, transit, schools, amenities} each 0-5, householdSize (int or null),
+  near (list of up to 3 Miami neighborhood names the user wants to live near or in, or null).
+Set a weight to 0 when the user says it does not matter to them.
+How phrases map: restaurants, bars, nightlife, things to do -> vibe 4 (5 if emphatic);
+quiet, calm, green space, residential, no nightlife -> vibe 2 (1 if emphatic);
+walkable, walk to things -> weights.amenities 5; Metrorail, bus, no car -> weights.transit 5;
+"just me" / alone -> householdSize 1; partner, couple -> householdSize 2; "N bedroom" -> bedrooms N (3 = 3+).
+Never set safety or schools above their current values: the tool does not rank by them.
 Later messages refine earlier ones: "make it livelier" means vibe + 1, "cheaper" lowers budgetMax.
 Never invent zip codes or data. Do not add other keys."""
 
@@ -142,7 +200,7 @@ async def llm_preferences(messages: list[ChatMessage], base: dict[str, Any]) -> 
         prompt = f"Current filters: {json.dumps(base)}\n\nConversation:\n{transcript}"
         response = await asyncio.wait_for(
             client.aio.models.generate_content(
-                model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+                model=os.getenv("GEMINI_MODEL") or DEFAULT_MODEL,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=SYSTEM_PROMPT,
@@ -155,7 +213,8 @@ async def llm_preferences(messages: list[ChatMessage], base: dict[str, Any]) -> 
         data = json.loads(response.text or "{}")
         merged = {**base, **{k: v for k, v in data.items() if v is not None}}
         return Preferences.model_validate(merged).model_dump(exclude_none=True)
-    except (Exception, asyncio.TimeoutError):  # any LLM problem -> rule-based fallback
+    except (Exception, asyncio.TimeoutError) as exc:  # any LLM problem -> rule-based fallback
+        LOGGER.warning("Gemini parsing failed, using rules: %s: %s", type(exc).__name__, str(exc)[:300])
         return None
 
 
@@ -171,6 +230,10 @@ async def extract_preferences(
             pass  # ignore a bad context rather than failing the chat
     llm = await llm_preferences(messages, base)
     if llm is not None:
+        # Keep only names the engine knows; an unknown one would make `recommend` fail.
+        allowed = {name.lower(): name for name in known_places()}
+        near = [allowed[n.lower()] for n in llm.get("near") or [] if isinstance(n, str) and n.lower() in allowed]
+        llm["near"] = near[:3] or None
         return Preferences.model_validate(llm), "llm"
     rules = rule_based_preferences(messages, base)
     try:
@@ -186,3 +249,112 @@ def summarize(prefs: Preferences, count: int) -> str:
         return "No zips match — try a higher budget or fewer must-haves."
     described = ", ".join(words) + " " if words else ""
     return f"Here are {count} {described}zips under ${prefs.budgetMax:,.0f}."
+
+
+# --- the reply: written from the engine's results, never ranking anything ---------------------
+
+REPLY_PROMPT = """You are the voice of a Miami neighborhood finder. A Python engine has ALREADY ranked
+the zip codes; you only explain its results to the user in 2-4 short, friendly sentences.
+Rules:
+- Use ONLY the facts in FACTS. Every number, zip code and place name you write must appear there.
+- Keep the engine's order and ranks. Never re-rank, add, drop or invent zip codes, rents or listings.
+- Answer what the user's latest message asked, then point to the top pick and why, using its reason.
+- If FACTS.not_used lists criteria, say briefly that the tool doesn't rank by them.
+- Never comment on who lives in an area (race, ethnicity, religion, families, safety, schools).
+Return plain text only."""
+
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def _grounded(reply: str, facts_text: str) -> bool:
+    """Every number in the reply (rents, scores, zips, miles, %) must appear in the facts."""
+    facts_numbers = {n.replace(",", "") for n in _NUMBER.findall(facts_text)} | {"100"}  # "/100" scores
+    for n in _NUMBER.findall(reply):
+        value = n.replace(",", "")
+        if value not in facts_numbers and value.rstrip("0").rstrip(".") not in facts_numbers:
+            return False
+    return True
+
+
+def template_reply(prefs: Preferences, results: list[Any], unused: list[str]) -> str:
+    """No-LLM reply: the count, the top pick with its first concrete reason, the runners-up."""
+    if not results:
+        return ("Nothing fits that budget for the unit size you need. Try a higher budget, fewer "
+                "bedrooms, or naming a neighborhood nearby.")
+    top = results[0]
+    reason = (top.reason or "").split(". ")
+    detail = next((r for r in reason if "Why it scores" in r or "For what you asked" in r), reason[0] if reason else "")
+    detail = detail.replace("For what you asked: ", "").replace("Why it scores here: ", "").rstrip(".")
+    others = ", ".join(f"{r.neighborhood or r.zip} ({r.score:.0f})" for r in results[1:3])
+    text = (f"Your best match under ${prefs.budgetMax:,.0f} is {top.neighborhood or top.zip} ({top.zip}, "
+            f"{top.score:.0f}/100): {detail}.")
+    if others:
+        text += f" Next up: {others}."
+    if unused:
+        text += f" I don't rank by {' or '.join(unused)}; those mostly reflect who lives in an area."
+    return text
+
+
+async def write_reply(messages: list[ChatMessage], prefs: Preferences, results: list[Any],
+                      unused: list[str]) -> tuple[str, str]:
+    """(reply, writer). Gemini phrases the engine's results when a key is set; it cannot change
+    them, and a reply with any number not found in the results is discarded for the template."""
+    fallback = template_reply(prefs, results, unused)
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key or not results:
+        return fallback, "template"
+    facts = {
+        "budget_max": prefs.budgetMax,
+        "household_size": prefs.householdSize,
+        "near": prefs.near,
+        "not_used": unused,
+        "results": [
+            {"rank": r.rank, "zip": r.zip, "neighborhood": r.neighborhood, "score": round(r.score),
+             "reason": r.reason}
+            for r in results
+        ],
+    }
+    facts_text = json.dumps(facts)
+    latest = next((m.content for m in reversed(messages) if m.role == "user"), "")
+    try:
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=api_key)
+        response = await asyncio.wait_for(
+            client.aio.models.generate_content(
+                model=os.getenv("GEMINI_MODEL") or DEFAULT_MODEL,
+                contents=f"FACTS: {facts_text}\n\nUser's latest message: {latest}",
+                config=types.GenerateContentConfig(system_instruction=REPLY_PROMPT, temperature=0.3),
+            ),
+            timeout=LLM_TIMEOUT_S,
+        )
+        reply = (response.text or "").strip()
+        if reply and len(reply) < 1200 and _grounded(reply, facts_text):
+            return reply, "llm"
+        LOGGER.warning("Gemini reply rejected (empty, too long or ungrounded); using template.")
+        return fallback, "template (llm reply rejected)"
+    except (Exception, asyncio.TimeoutError) as exc:
+        LOGGER.warning("Gemini reply failed, using template: %s: %s", type(exc).__name__, str(exc)[:300])
+    return fallback, "template"
+
+
+async def llm_check() -> str:
+    """One tiny Gemini call; 'ok' or the error type and message (never the key)."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return "no GEMINI_API_KEY set"
+    try:
+        from google import genai
+
+        client = genai.Client(api_key=api_key)
+        response = await asyncio.wait_for(
+            client.aio.models.generate_content(model=os.getenv("GEMINI_MODEL") or DEFAULT_MODEL,
+                                               contents="Reply with the single word OK."),
+            timeout=LLM_TIMEOUT_S,
+        )
+        return "ok" if response.text else "empty response"
+    except asyncio.TimeoutError:
+        return f"timed out after {LLM_TIMEOUT_S:.0f} s"
+    except Exception as exc:
+        return f"{type(exc).__name__}: {str(exc)[:300].replace(api_key, '***')}"
