@@ -6,10 +6,34 @@ scores read differently. `feature_value` from the engine is a 0-1 percentile amo
 ZIPs, so 0.9 means "higher than about 90% of ZIPs".
 """
 
+import csv
 import re
+from functools import cache
 from typing import Any
 
+from . import mcp_client
 from .models import Preferences, ZipResult
+
+# A ZIP this big (Florida City's covers 1,173 sq mi, mostly Everglades) makes area-based measures
+# such as noise share and restaurants per sq mi describe swamp and farmland, not its streets.
+LARGE_ZIP_SQMI = 50
+
+
+@cache
+def land_sqmi() -> dict[str, float]:
+    for folder in (mcp_client.BUNDLED_DIR / "data", mcp_client.DATA_DIR):
+        path = folder / "zcta_geography.csv"
+        if path.is_file():
+            with path.open(encoding="utf-8") as f:
+                return {r["zip"]: float(r["land_sqmi"]) for r in csv.DictReader(f) if r.get("land_sqmi")}
+    return {}
+
+
+def _pct(share: float) -> str:
+    """0.0004 -> 'almost none', 0.04 -> '4%': never print a misleading '0%'."""
+    if share < 0.005:
+        return "almost none"
+    return f"{share:.0%}"
 
 VIBE_WORDS = {1: "very quiet", 2: "quiet", 3: "balanced", 4: "lively", 5: "very lively"}
 TAG_NAMES = {
@@ -49,18 +73,22 @@ def _fact(tag: str, item: dict[str, Any], prefs: Preferences, value: float | Non
     m = item.get("measures") or {}
     where = _standing(value)
     if tag == "transit" and m.get("transit_commute_share") is not None:
-        text = f"{m['transit_commute_share']:.0%} of working residents commute by bus or rail ({where})"
+        text = f"{_pct(m['transit_commute_share'])} of working residents commute by bus or rail ({where})"
         service = item.get("transit_service") or {}
         rail = [n for k, n in (("metrorail_routes", "Metrorail"), ("metromover_routes", "Metromover")) if service.get(k)]
         if rail:
             text += f", with {' and '.join(rail)} in the ZIP"
         return text
     if tag == "walkable" and m.get("walk_commute_share") is not None:
-        return f"{m['walk_commute_share']:.0%} of workers walk to work ({where})"
+        return f"{_pct(m['walk_commute_share'])} of workers walk to work ({where})"
     if tag == "social" and m.get("food_drink_per_sqmi") is not None:
         return f"about {m['food_drink_per_sqmi']:.0f} restaurants and bars per square mile ({where})"
     if tag in ("quiet", "low_noise") and m.get("noise_share_ge_55db") is not None:
-        return f"only {m['noise_share_ge_55db']:.0%} of its land gets loud road or aircraft noise ({where} for quiet)"
+        noise = m["noise_share_ge_55db"]
+        amount = _pct(noise)
+        lead = amount if noise >= 0.1 or amount == "almost none" else f"only {amount}"
+        text = f"{lead} of its land gets loud road or aircraft noise ({where} for quiet)"
+        return text
     if tag == "near" and item.get("distance_miles") is not None:
         places = " / ".join(prefs.near or []) or "the area you named"
         miles = item["distance_miles"]
@@ -108,6 +136,13 @@ def personal_reason(item: dict[str, Any], prefs: Preferences, best: dict[str, An
         if gap_tag and gaps[gap_tag] > 0 and behind > 0:
             sentences.append(f"It trails your #1, {best_name}, by {behind} points, mostly on "
                              f"{TAG_NAMES.get(gap_tag, gap_tag)}.")
+
+    size = land_sqmi().get(item["zip"])
+    area_tags = {"quiet", "low_noise", "social"}
+    if size and size >= LARGE_ZIP_SQMI and area_tags & set(prefs_by_tag):
+        sentences.append(f"Note: this ZIP covers {size:,.0f} square miles, much of it undeveloped, so its "
+                         "noise and restaurant figures are spread over a big area and can look quieter "
+                         "than the streets where people live.")
 
     if any(p["tag"] == "pet_friendly" for p in ordered) and rank == 1:
         sentences.append("Pet-friendliness isn't measured per ZIP yet, so it didn't change the order.")
