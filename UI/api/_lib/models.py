@@ -20,7 +20,7 @@ class Weights(BaseModel):
 
 
 class Preferences(BaseModel):
-    """Input to the MCP score_zips tool. bedrooms: 0 = studio, 3 = 3+."""
+    """UI filters; engine_adapter turns them into `recommend` arguments. bedrooms: 0 = studio, 3 = 3+."""
 
     model_config = ConfigDict(extra="forbid")
     budgetMax: float = Field(2500, gt=0, le=20000)
@@ -67,6 +67,8 @@ class Meta(BaseModel):
     matched: int = 0
     # What the engine actually ranked on, e.g. ["Transit · nice to have", "2-bedroom rent"].
     drivers: list[str] = Field(default_factory=list)
+    # The engine's caveats about this search (rent basis, proxies, demo text), passed through.
+    warnings: list[str] = Field(default_factory=list)
 
 
 class ScoreEntry(BaseModel):

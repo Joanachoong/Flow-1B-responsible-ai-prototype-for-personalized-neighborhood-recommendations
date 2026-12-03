@@ -5,7 +5,7 @@ import { ApiError, chat } from "@/lib/api";
 import { completePrefs, describePrefs, loadSurvey, prefsToSearchParams } from "@/lib/prefs";
 import type { ChatMessage, ChatResponse, Preferences } from "@/lib/types";
 import ZipCard from "./ZipCard";
-import { TypingIndicator } from "./states";
+import { DataNotes, TypingIndicator } from "./states";
 
 interface Turn {
   role: "user" | "assistant";
@@ -60,6 +60,7 @@ function AssistantTurn({ turn, onRetry }: { turn: Turn; onRetry: () => void }) {
           {res.results.map((r) => (
             <ZipCard key={r.zip} result={r} variant="full" mapHref={`/?${prefsToSearchParams(full, r.zip)}`} />
           ))}
+          <DataNotes warnings={res.meta?.warnings} />
         </div>
       )}
     </div>

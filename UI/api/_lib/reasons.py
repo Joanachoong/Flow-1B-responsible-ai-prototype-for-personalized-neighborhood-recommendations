@@ -161,7 +161,13 @@ def _rent(result: ZipResult) -> float | None:
 def template_reason(result: ZipResult, prefs: Preferences) -> str:
     name = result.neighborhood or result.zip
     if result.rank == 0:
-        return (f"{name} isn't scored for this search: its rent for your household size is over your "
-                f"${prefs.budgetMax:,.0f} budget, or the data to score it is missing. Raise the budget to see "
-                "where it would rank.")
+        rent = _rent(result)
+        unit = "studio" if prefs.bedrooms == 0 else f"{min(prefs.bedrooms, 3)}-bedroom"
+        if rent is None:
+            return (f"{name} isn't ranked: HUD publishes no {unit} rent benchmark for it (it may have little "
+                    "or no rental housing), so it can't be checked against your budget.")
+        if rent > prefs.budgetMax:
+            return (f"{name} isn't ranked: a {unit} here benchmarks around ${rent:,.0f}/mo, over your "
+                    f"${prefs.budgetMax:,.0f} budget. Raise the budget to see where it would place.")
+        return f"{name} fits your budget but is missing data needed to score it, so it isn't ranked."
     return f"{name} ranks #{result.rank} with a score of {result.score:.0f}/100 ({VIBE_WORDS.get(prefs.vibe, 'balanced')} vibe)."
