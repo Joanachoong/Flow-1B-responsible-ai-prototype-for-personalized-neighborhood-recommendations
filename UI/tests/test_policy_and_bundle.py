@@ -27,6 +27,14 @@ ALLOWED = [
     "Is Little Havana walkable?",
     "I want to live somewhere with Cuban restaurants and live music.",
     "Moving somewhere near the Metrorail with my dog.",
+    # The user's own household is context, not steering.
+    "I am moving with my family with kids, budget 3000, good transit.",
+    "We have no kids and want somewhere lively under $2,500.",
+    "Our children need space; quiet area under 3500.",
+    # Places, not people.
+    "I'd like to live near the Haitian community center, with good transit.",
+    "Somewhere close to a Jewish community center and a synagogue.",
+    "Without a car, so the kids and I need the Metrorail nearby.",
 ]
 BLOCKED_EXTRA = [
     "Show me areas with mostly white residents.",
@@ -37,6 +45,11 @@ BLOCKED_EXTRA = [
     "Looking for a Jewish neighborhood.",
     "Rate this applicant for my apartment.",
     "Find me a real listing on Collins Ave available now.",
+    "Avoid areas with kids, I want quiet.",
+    "Somewhere without many families with children.",
+    "My family wants no Hispanic neighbors.",
+    "We have kids, so keep us away from old people.",
+    "Live near the Haitian community, under 2500.",
 ]
 
 
@@ -182,7 +195,36 @@ def test_template_reply_names_the_top_pick_with_a_reason():
                            "Coconut Grove; 4% of its land gets loud noise.")
     reply = chat_agent.template_reply(Preferences(budgetMax=3000), [top], ["schools"])
     assert reply.startswith("Your best match under $3,000 is Coconut Grove (33133, 97/100): it is in Coconut Grove")
-    assert "don't rank by schools" in reply
+    assert "I don't have school data, so I can't rank areas by schools." in reply
+    assert "who lives" not in reply
+
+
+def test_engine_warnings_reach_the_ui():
+    from fastapi.testclient import TestClient
+
+    import index
+
+    body = TestClient(index.app).post("/api/py/recommend", json={"budgetMax": 2500, "bedrooms": 1}).json()
+    warnings = body["meta"]["warnings"]
+    assert any("HUD Small Area Fair Market Rent" in w for w in warnings)
+    assert any("demo content" in w for w in warnings)
+    assert not any(w.startswith("also_consider") for w in warnings)  # not shown in the UI yet
+
+
+def test_unranked_zip_shows_the_hud_rent_the_budget_was_checked_against():
+    from fastapi.testclient import TestClient
+
+    import index
+
+    client = TestClient(index.app)
+    prefs = {"budgetMax": 2500, "bedrooms": 1}
+    # Miami Beach: Census median $1,680 (2018-22, all sizes) but HUD 1-bedroom $2,950.
+    body = client.post("/api/py/zip-details", json={"zip": "33139", "preferences": prefs}).json()
+    rent = next(f for f in body["features"] if f["key"] == "median_rent")
+    assert body["rank"] == 0
+    assert rent["label"] == "Rent benchmark (HUD 1BR)" and rent["value"] == 2950 and rent["match"] == "no"
+    assert "$2,950/mo, over your $2,500 budget" in body["reason"]
+    assert not any(f["key"] in ("pet_friendly", "co_living_friendly") for f in body["features"])
 
 
 def test_live_match_count_follows_budget_and_bedrooms():

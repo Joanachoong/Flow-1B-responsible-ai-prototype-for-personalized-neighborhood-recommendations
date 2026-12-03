@@ -2,7 +2,7 @@
 
 FIXTURES ONLY. The ranking below is a crude stand-in so the UI has realistic shapes and real
 Miami values before the MCP server exists. It is NOT the scoring engine and must not be used as one;
-once score_zips works, replace these files with saved live responses (PRD B7).
+once the live engine works, replace these files with saved live responses (PRD B7).
 
     python UI/scripts/build_mock_fixtures.py .   # run from the repo root
 """

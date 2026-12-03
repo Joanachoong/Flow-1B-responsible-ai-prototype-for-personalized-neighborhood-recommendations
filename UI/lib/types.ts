@@ -58,6 +58,8 @@ export interface Meta {
   matched: number;
   /** What the engine ranked on, e.g. "Transit · nice to have", "Rent for a 2-bedroom". */
   drivers?: string[];
+  /** The engine's caveats for this search (rent basis, proxies, demo text). */
+  warnings?: string[];
 }
 
 export interface RecommendResponse {

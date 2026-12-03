@@ -1,6 +1,6 @@
 "use client";
 
-import { BEDROOM_LABELS, BUDGET, HOUSING_LABELS, VIBE_LABELS, WEIGHT_LABELS } from "@/lib/prefs";
+import { BEDROOM_LABELS, BUDGET, HOUSING_LABELS, RANKED_WEIGHTS, VIBE_LABELS, WEIGHT_LABELS } from "@/lib/prefs";
 import type { Bedrooms, HousingType, Preferences, Vibe, Weights } from "@/lib/types";
 import { Spinner } from "./states";
 
@@ -158,7 +158,7 @@ export default function FilterPanel({ prefs, onChange, onApply, onReset, loading
           How much do these matter? <span className="float-right transition group-open:rotate-180">⌄</span>
         </summary>
         <div className="mt-3 space-y-3">
-          {(Object.keys(WEIGHT_LABELS) as (keyof Weights)[]).map((key) => (
+          {RANKED_WEIGHTS.map((key) => (
             <div key={key} className="grid grid-cols-[1fr_auto_auto] items-center gap-x-2">
               <span className="text-xs text-ink">{WEIGHT_LABELS[key]}</span>
               <span className="text-xs tabular-nums text-muted">
@@ -189,6 +189,9 @@ export default function FilterPanel({ prefs, onChange, onApply, onReset, loading
               />
             </div>
           ))}
+          <p className="text-[11px] text-faint">
+            We have no crime or school data, so safety and schools are not part of the ranking.
+          </p>
         </div>
       </details>
 

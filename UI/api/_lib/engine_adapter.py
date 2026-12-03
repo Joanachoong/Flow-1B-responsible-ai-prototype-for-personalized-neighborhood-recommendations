@@ -5,12 +5,19 @@ scores, rents and contributions all come unchanged from the engine's `recommend`
 `area_stats` tools.
 """
 
+import csv
 import re
+from functools import cache
 from typing import Any
 
+from . import mcp_client
 from .models import Meta, Preferences, ZipFeature, ZipResult
 
 MAX_K = 5  # the engine returns at most 5 ZIPs
+# Columns of rents_hud.csv by the UI's bedrooms value (0 studio .. 3 = 3+).
+HUD_UNITS = ("efficiency", "one_bedroom", "two_bedroom", "three_bedroom")
+# The UI does not show also_consider, so its warning would describe nothing on screen.
+HIDDEN_WARNINGS = ("also_consider",)
 
 TAG_LABELS = {
     "transit": "Transit",
@@ -175,21 +182,51 @@ def from_recommendation(payload: Any) -> tuple[list[ZipResult], Meta]:
     results = [from_recommend_item(item) for item in payload.get("results", [])]
     eligible = int(payload.get("eligible_count", len(results)))
     excluded = sum(int(v) for v in (payload.get("excluded_counts") or {}).values())
-    return results, Meta(zipsScored=eligible + excluded, matched=eligible)
+    warnings = [w for w in payload.get("warnings") or [] if isinstance(w, str) and not w.startswith(HIDDEN_WARNINGS)]
+    return results, Meta(zipsScored=eligible + excluded, matched=eligible, warnings=warnings)
 
 
-def from_area_stats(payload: dict[str, Any]) -> ZipResult:
-    """`area_stats` for one ZIP (not in the user's top results) -> ZipResult with rank 0."""
-    stats = payload.get("public_stats") or {}
+@cache
+def _hud_rents() -> dict[str, dict[str, str]]:
+    """rents_hud.csv by ZIP: the same benchmark file the engine filters on (a lookup, not scoring)."""
+    for folder in (mcp_client.BUNDLED_DIR / "data", mcp_client.DATA_DIR):
+        path = folder / "rents_hud.csv"
+        if path.is_file():
+            with path.open(encoding="utf-8") as f:
+                return {row["zip"]: row for row in csv.DictReader(f)}
+    return {}
+
+
+def hud_rent(zip_code: str, bedrooms: int) -> float | None:
+    """HUD benchmark for the unit size the user picked, or None if HUD has none for this ZIP."""
+    value = _hud_rents().get(zip_code, {}).get(HUD_UNITS[min(max(bedrooms, 0), 3)], "")
+    try:
+        return float(value) if value.strip() else None
+    except ValueError:
+        return None
+
+
+def from_area_stats(payload: dict[str, Any], prefs: Preferences) -> ZipResult:
+    """`area_stats` for one ZIP (not in the user's ranking) -> ZipResult with rank 0.
+
+    Rent is the HUD benchmark for the user's unit size, the figure the budget filter uses. The
+    Census median (2018-22, all unit sizes) is older and lower, so showing it here made ZIPs
+    look in budget next to a message saying they were over budget.
+    """
+    rent = hud_rent(payload["zip"], prefs.bedrooms)
+    unit = "studio" if prefs.bedrooms == 0 else f"{prefs.bedrooms}BR"
     features = [
-        ZipFeature(key="median_rent", label="Median rent (Census)", value=stats.get("median_rent_usd"),
-                   unit="$/mo", match="partial"),
-        ZipFeature(key="population", label="Population", value=stats.get("population"), match="partial"),
+        ZipFeature(key="median_rent", label=f"Rent benchmark (HUD {unit})", value=rent, unit="$/mo",
+                   match="partial" if rent is None else "yes" if rent <= prefs.budgetMax else "no"),
+        ZipFeature(key="population", label="Population", value=(payload.get("public_stats") or {}).get("population"),
+                   match="partial"),
     ]
-    constant = set(payload.get("constant_scores") or [])
+    # Leave out scores that say nothing about this ZIP: constant ones (same everywhere) and
+    # co_living_friendly, which is still a starter placeholder, not a measurement.
+    skip = set(payload.get("constant_scores") or []) | {"co_living_friendly"}
     for tag, value in (payload.get("lifestyle_scores") or {}).items():
-        if tag in constant:
-            continue  # identical in every ZIP, so it says nothing about this one
+        if tag in skip:
+            continue
         features.append(
             ZipFeature(key=tag, label=TAG_LABELS.get(tag, tag.replace("_", " ").capitalize()),
                        value=_percent(value), unit="%", match=_match(value))

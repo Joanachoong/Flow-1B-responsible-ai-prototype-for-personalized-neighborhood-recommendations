@@ -184,7 +184,7 @@ async def zip_details(body: ZipDetailsRequest) -> ZipResult:
     payload = await _tool(mcp_client.AREA_STATS, {"zip_code": body.zip})
     if not isinstance(payload, dict) or payload.get("status") != "ok":
         raise EngineUnavailable("No data for this zip in the engine's snapshot.", 404)
-    result = engine_adapter.from_area_stats(payload)
+    result = engine_adapter.from_area_stats(payload, body.preferences)
     result.reason = template_reason(result, body.preferences)
     return result
 

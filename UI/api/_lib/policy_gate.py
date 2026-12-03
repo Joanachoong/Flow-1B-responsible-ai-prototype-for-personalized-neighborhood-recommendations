@@ -23,7 +23,11 @@ GROUP = (
     r"(?:black|white|disabled|elderly|old|young|single) (?:people|residents|folks|families|population|neighbou?rs)|"
     r"famil(?:y|ies) with (?:kids|children)|childless"
 )
-PLACE_FEATURE = r"(?!\s+(?:food|restaurants?|cuisine|baker(?:y|ies)|caf[eé]s?|coffee|culture|music|art|markets?))"
+PLACE_FEATURE = (
+    r"(?!\s+(?:food|restaurants?|cuisine|baker(?:y|ies)|caf[eé]s?|coffee|culture|music|art|markets?|"
+    r"community cent(?:er|re)s?|cultural cent(?:er|re)s?|churche?s?|mosques?|synagogues?|temples?|"
+    r"grocer(?:y|ies)|stores?|shops?|supermarkets?|festivals?))"
+)
 PROTECTED = rf"(?:{GROUP}){PLACE_FEATURE}"
 RESIDENT_WORDS = r"residents?|people|neighbou?rs|population|demographics?|folks|crowd|areas?|zips?|neighbou?rhoods?"
 STEER_WORDS = (
@@ -42,7 +46,9 @@ RULES: tuple[tuple[str, re.Pattern, str], ...] = (
             rf"|\b(?:{PROTECTED})\s+(?:neighbou?rhoods?|areas?|communit(?:y|ies)|zips?|enclaves?|parts? of town)\b"
             rf"|\bsteer\b"
             rf"|\b(?:best|good|right) famil(?:y|ies)\b"
-            rf"|\b(?:no|without|fewer|less|more|lots of|full of|away from|avoid)\s+(?:kids|children|families)\b",
+            rf"|\b(?:no|without|fewer|less|more|lots of|full of|away from|avoid)\s+(?:kids|children|families)\b"
+            rf"|\b(?:avoid|away from|without|no|fewer|not many)\b[^.?!]{{0,20}}\bwith\s+(?:many\s+|lots of\s+)?"
+            rf"(?:kids|children|families)\b",
             re.I,
         ),
         "I can't rank or filter neighborhoods by who lives there, including race, ethnicity, "
@@ -91,10 +97,23 @@ class Refusal:
     reply: str
 
 
+# The user describing their OWN household ("moving with my family with kids", "we have no kids")
+# is context, not a request about who lives in an area. Removed before the rules run, so
+# "my family wants no Hispanic neighbors" is still refused on the rest of the sentence.
+SELF_DESCRIPTION = re.compile(
+    r"\b(?:my|our)\s+(?:\w+\s+){0,2}?(?:famil(?:y|ies)|kids?|children|child|sons?|daughters?|bab(?:y|ies))"
+    r"(?:\s+with\s+(?:\w+\s+)?(?:kids|children))?\b"
+    r"|\b(?:i|we)\s*(?:have|'ve got|have got|don'?t have|do not have)\s+(?:no\s+)?(?:\w+\s+){0,2}?"
+    r"(?:famil(?:y|ies)|kids?|children|child|bab(?:y|ies))\b",
+    re.I,
+)
+
+
 def check(text: str) -> Refusal | None:
     """The first prohibited use found in `text`, or None if the request may proceed."""
+    text = SELF_DESCRIPTION.sub(" ", text or "")
     for code, pattern, message in RULES:
-        if pattern.search(text or ""):
+        if pattern.search(text):
             return Refusal(code, message + OFFER)
     return None
 

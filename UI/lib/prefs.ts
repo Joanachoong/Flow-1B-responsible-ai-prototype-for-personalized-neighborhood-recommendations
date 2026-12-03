@@ -36,6 +36,10 @@ export const WEIGHT_LABELS: Record<keyof Preferences["weights"], string> = {
   amenities: "Walkability / amenities",
 };
 
+/** The weights the engine ranks on. Safety and schools stay in the type for old links and
+ *  saved surveys, but there is no data for them, so they are not shown as sliders. */
+export const RANKED_WEIGHTS: (keyof Preferences["weights"])[] = ["transit", "amenities"];
+
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
 /** Fill any missing fields with defaults (used for chat filters, URL params, storage). */
@@ -63,6 +67,7 @@ export function prefsToSearchParams(p: Preferences, zip?: string): URLSearchPara
     amenities: String(p.weights.amenities),
   });
   if (p.householdSize) q.set("householdSize", String(p.householdSize));
+  if (p.near?.length) q.set("near", p.near.join("|"));
   if (zip) q.set("zip", zip);
   return q;
 }
@@ -90,6 +95,7 @@ export function prefsFromSearchParams(q: URLSearchParams): Preferences | null {
     },
     topN: 5,
     ...(q.has("householdSize") ? { householdSize: clamp(n("householdSize", 1), 1, 10) } : {}),
+    ...(q.get("near") ? { near: q.get("near")!.split("|").filter(Boolean).slice(0, 3) } : {}),
   };
 }
 
@@ -189,7 +195,7 @@ export function describePrefs(p: Partial<Preferences>): string[] {
   if (p.householdSize) chips.push(`${p.householdSize} ${p.householdSize === 1 ? "person" : "people"}`);
   const w = p.weights;
   if (w) {
-    (Object.keys(WEIGHT_LABELS) as (keyof typeof WEIGHT_LABELS)[])
+    RANKED_WEIGHTS
       .filter((k) => w[k] >= 4)
       .forEach((k) => chips.push(`${WEIGHT_LABELS[k]} matters`));
   }

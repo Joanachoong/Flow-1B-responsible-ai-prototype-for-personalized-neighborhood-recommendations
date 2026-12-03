@@ -29,7 +29,7 @@ import OnboardingSurvey from "./OnboardingSurvey";
 import PresetButtons from "./PresetButtons";
 import ZipCard from "./ZipCard";
 import ZipDetailPanel from "./ZipDetailPanel";
-import { EmptyResult, ErrorRetry, Spinner } from "./states";
+import { DataNotes, EmptyResult, ErrorRetry, Spinner } from "./states";
 
 // Leaflet needs `window`: never render it on the server (PRD risk mitigation).
 const MapView = dynamic(() => import("./MapView"), {
@@ -335,6 +335,7 @@ export default function MapPage() {
                   </p>
                 </div>
               )}
+              <DataNotes warnings={response?.meta.warnings} />
 
               {wide ? (
                 <p className="text-sm text-muted">Your top {results.length} are on the map, beside each zip. Click a card for the full details.</p>

@@ -83,7 +83,12 @@ those UI settings are not sent, and it returns at most 5 ZIPs.
 passes it as `FLOW_DATA_DIR`. Nothing in `data/` or `src/` is changed.
 
 **Vercel:** with Root Directory = `UI`, the deployment does not include `../src` or `../data`, so
-the local launch is not available there. Deploy the MCP server separately and set `MCP_SERVER_URL`.
+the local launch is not available there. It runs the bundled copy in `api/_engine/` instead (step 5
+above); re-run `scripts/sync_engine.py` after any change to `src/` or `data/`.
+
+**Warnings:** the engine's caveats for each search (HUD benchmark rents, what each score measures,
+demo text) are passed through as `meta.warnings` and shown under the results ("About this data").
+The UI hides only the `also_consider` note, because it does not show those areas yet.
 
 > **Data gap for whoever builds the engine:** the PRD's extra filters assume `crime_index`, `school_rating` and housing-type shares. None of these are in `data/cleaned/` yet. What exists: rent by bedroom count (`hud_*`, `zori_latest_rent`), `quiet`, `social`, `pet_friendly`, `walkable`, `transit` and transit stop counts.
 
@@ -110,7 +115,7 @@ npm run typecheck && npm run build
 ## Notes
 
 - **Chat follow-ups (CHAT-4):** the backend is stateless. The browser sends the whole conversation plus any onboarding answers, and the backend re-derives the filters each turn. "Make it livelier" adds one to the vibe.
-- **Map and Chat consistency (AT-7):** chat turns the conversation into the same `Preferences` object and calls the same `score_zips` tool as the Map.
+- **Map and Chat consistency (AT-7):** chat turns the conversation into the same `Preferences` object and calls the same `recommend` tool as the Map.
 - **Mock mode:** chat always returns the same sample answer, and the Map's sample ranking only applies the budget. Both behave properly once the MCP server is connected.
 - **Score colours:** the 5-step map scale spans the score range of the current results, so the five zips are always visually distinct. The legend shows the actual ranges.
 - **Map tiles:** OpenStreetMap's tile policy is meant for light use. For heavier traffic, set `NEXT_PUBLIC_MAP_TILE_URL` to a keyed provider.

@@ -1,7 +1,7 @@
 """Chat -> Preferences extraction.
 
 The chat route never ranks anything itself: it turns the conversation into the same Preferences
-object the Map sends, then calls the same MCP score_zips tool, so Map and Chat give identical
+object the Map sends, then calls the same MCP `recommend` tool, so Map and Chat give identical
 rankings for identical preferences (PRD AT-7).
 
 Extraction uses Gemini when GEMINI_API_KEY is set, otherwise (or on failure / timeout) a small
@@ -154,10 +154,8 @@ def apply_rules(prefs: dict[str, Any], text: str) -> dict[str, Any]:
     places = find_places(text)
     if places:
         out["near"] = places
-    if re.search(r"\b(safe|safety|secure)\b", t):
-        weights["safety"] = 5
-    if re.search(r"\b(schools?|kids|children|family)\b", t):
-        weights["schools"] = 5
+    # Safety and schools are not set here: the engine has no data for them, so raising them only
+    # suggested they counted. The reply says so instead (policy_gate.unused_criteria).
     return out
 
 
@@ -259,7 +257,7 @@ Rules:
 - Use ONLY the facts in FACTS. Every number, zip code and place name you write must appear there.
 - Keep the engine's order and ranks. Never re-rank, add, drop or invent zip codes, rents or listings.
 - Answer what the user's latest message asked, then point to the top pick and why, using its reason.
-- If FACTS.not_used lists criteria, say briefly that the tool doesn't rank by them.
+- If FACTS.not_used lists criteria, end with FACTS.not_used_note word for word.
 - Never comment on who lives in an area (race, ethnicity, religion, families, safety, schools).
 Return plain text only."""
 
@@ -291,8 +289,18 @@ def template_reply(prefs: Preferences, results: list[Any], unused: list[str]) ->
     if others:
         text += f" Next up: {others}."
     if unused:
-        text += f" I don't rank by {' or '.join(unused)}; those mostly reflect who lives in an area."
+        text += " " + unused_note(unused)
     return text
+
+
+def unused_note(unused: list[str]) -> str:
+    """What to say when the user asks about safety or schools (advisor: explain the data limits,
+    then ask what else matters, rather than ignore the question)."""
+    return (f"I don't have {' or '.join(UNUSED_DATA.get(u, u) for u in unused)} data, so I can't rank areas by "
+            f"{' or '.join(unused)}. What else matters most to you: budget, transit, quiet or nightlife?")
+
+
+UNUSED_DATA = {"safety": "crime", "schools": "school"}
 
 
 async def write_reply(messages: list[ChatMessage], prefs: Preferences, results: list[Any],
@@ -308,6 +316,7 @@ async def write_reply(messages: list[ChatMessage], prefs: Preferences, results: 
         "household_size": prefs.householdSize,
         "near": prefs.near,
         "not_used": unused,
+        "not_used_note": unused_note(unused) if unused else None,
         "results": [
             {"rank": r.rank, "zip": r.zip, "neighborhood": r.neighborhood, "score": round(r.score),
              "reason": r.reason}
