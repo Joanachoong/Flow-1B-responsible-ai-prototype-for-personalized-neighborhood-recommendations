@@ -77,7 +77,7 @@ def fake_server() -> MCPServer:
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.delenv("MCP_SERVER_URL", raising=False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.setattr(mcp_client, "_server_override", None)
     return TestClient(index.app)
 

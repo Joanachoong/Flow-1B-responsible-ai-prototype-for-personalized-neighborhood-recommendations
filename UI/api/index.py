@@ -81,7 +81,7 @@ async def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "mcpConfigured": mcp_client.is_configured(),
-        "llmConfigured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+        "llmConfigured": bool(os.getenv("GROQ_API_KEY", "").strip()),
     }
 
 

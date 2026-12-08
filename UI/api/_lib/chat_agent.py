@@ -4,12 +4,13 @@ The chat route never ranks anything itself: it turns the conversation into the s
 object the Map sends, then calls the same MCP score_zips tool, so Map and Chat give identical
 rankings for identical preferences (PRD AT-7).
 
-Extraction uses Gemini when GEMINI_API_KEY is set, otherwise (or on failure / timeout) a small
+Extraction uses Groq when GROQ_API_KEY is set, otherwise (or on failure / timeout) a small
 rule-based parser that covers the demo phrasings (AT-6, AT-8).
 """
 
 import asyncio
 import json
+import logging
 import os
 import re
 from typing import Any
@@ -19,6 +20,7 @@ from pydantic import ValidationError
 from .models import ChatMessage, Preferences
 
 LLM_TIMEOUT_S = 6.0
+logger = logging.getLogger(__name__)
 
 # --- rule-based parser ---------------------------------------------------------------------
 
@@ -118,7 +120,7 @@ def rule_based_preferences(messages: list[ChatMessage], base: dict[str, Any]) ->
     return prefs
 
 
-# --- LLM extraction (Gemini) ---------------------------------------------------------------
+# --- LLM extraction (Groq) -----------------------------------------------------------------
 
 SYSTEM_PROMPT = """You convert a Miami house-hunter's conversation into search filters.
 Return ONLY a JSON object with these keys (keep the current value when the user did not change it):
@@ -130,32 +132,33 @@ Never invent zip codes or data. Do not add other keys."""
 
 
 async def llm_preferences(messages: list[ChatMessage], base: dict[str, Any]) -> dict[str, Any] | None:
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
         return None
     try:
-        from google import genai
-        from google.genai import types
+        from groq import AsyncGroq
 
-        client = genai.Client(api_key=api_key)
         transcript = "\n".join(f"{m.role}: {m.content}" for m in messages)
         prompt = f"Current filters: {json.dumps(base)}\n\nConversation:\n{transcript}"
-        response = await asyncio.wait_for(
-            client.aio.models.generate_content(
-                model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    response_mime_type="application/json",
+        async with AsyncGroq(api_key=api_key, max_retries=0) as client:
+            response = await asyncio.wait_for(
+                client.chat.completions.create(
+                    model=os.getenv("GROQ_MODEL", "").strip() or "openai/gpt-oss-20b",
+                    messages=[
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {"role": "user", "content": prompt},
+                    ],
+                    response_format={"type": "json_object"},
+                    reasoning_effort="low",
                     temperature=0,
                 ),
-            ),
-            timeout=LLM_TIMEOUT_S,
-        )
-        data = json.loads(response.text or "{}")
+                timeout=LLM_TIMEOUT_S,
+            )
+        data = json.loads(response.choices[0].message.content or "{}")
         merged = {**base, **{k: v for k, v in data.items() if v is not None}}
         return Preferences.model_validate(merged).model_dump(exclude_none=True)
-    except (Exception, asyncio.TimeoutError):  # any LLM problem -> rule-based fallback
+    except (Exception, asyncio.TimeoutError) as exc:  # any LLM problem -> rule-based fallback
+        logger.warning("Groq extraction failed, using rules: %s", type(exc).__name__)
         return None
 
 

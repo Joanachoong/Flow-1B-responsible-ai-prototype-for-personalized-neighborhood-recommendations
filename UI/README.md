@@ -51,7 +51,7 @@ The backend starts the MCP server from `../src` by itself on each call (about 1 
 | `MCP_PYTHON` | backend only | Optional. Python used to start the `src/` server; defaults to the backend's own. |
 | `FLOW_DATA_DIR` | backend only | Optional. Data folder for the server; defaults to the repo's `data/` CSVs. |
 | `MCP_API_KEY` | backend only | Optional bearer token for the MCP server |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | backend only | Optional. The chat uses Gemini to turn messages into filters; without a key, a rule-based parser is used. |
+| `GROQ_API_KEY`, `GROQ_MODEL` | backend only | Optional. The chat uses Groq to turn messages into filters; without a key, a rule-based parser is used. |
 
 Never put secrets in `NEXT_PUBLIC_*` variables.
 
