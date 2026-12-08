@@ -83,7 +83,7 @@ def client(monkeypatch):
 
 
 def test_health(client, monkeypatch):
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)  # a local .env may have loaded a real key
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)  # a local .env may have loaded a real key
     body = client.get("/api/py/health").json()
     # The repo's src/ MCP server is found automatically, so the engine counts as configured.
     assert {k: body[k] for k in ("status", "mcpConfigured", "llmConfigured")} == {

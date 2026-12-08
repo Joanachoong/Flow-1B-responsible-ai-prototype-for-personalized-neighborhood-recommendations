@@ -52,10 +52,9 @@ def find_places(text: str) -> list[str]:
 # "I don't care about transit", "transit isn't important": that priority goes to 0.
 _NOT_IMPORTANT = r"(?:don'?t (?:care|need|mind)(?: about)?|doesn'?t matter|not important|no need for|don'?t need)"
 
-import logging
-
 LOGGER = logging.getLogger("chat_agent")
 LLM_TIMEOUT_S = 6.0
+DEFAULT_MODEL = "openai/gpt-oss-20b"
 
 # --- rule-based parser ---------------------------------------------------------------------
 
@@ -184,43 +183,41 @@ Later messages refine earlier ones: "make it livelier" means vibe + 1, "cheaper"
 Never invent zip codes or data. Do not add other keys."""
 
 
+def model_name() -> str:
+    return os.getenv("GROQ_MODEL", "").strip() or DEFAULT_MODEL
+
+
+async def _ask_groq(api_key: str, system: str | None, user: str, **options: Any) -> str:
+    """One Groq chat completion, bounded by LLM_TIMEOUT_S; returns the reply text."""
+    from groq import AsyncGroq
+
+    messages = [{"role": "system", "content": system}] if system else []
+    messages.append({"role": "user", "content": user})
+    async with AsyncGroq(api_key=api_key, max_retries=0) as client:
+        response = await asyncio.wait_for(
+            client.chat.completions.create(
+                model=model_name(), messages=messages, reasoning_effort="low", **options
+            ),
+            timeout=LLM_TIMEOUT_S,
+        )
+    return (response.choices[0].message.content or "").strip()
+
+
 async def llm_preferences(messages: list[ChatMessage], base: dict[str, Any]) -> dict[str, Any] | None:
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
         return None
     try:
-        from groq import AsyncGroq
-
         transcript = "\n".join(f"{m.role}: {m.content}" for m in messages)
         prompt = f"Current filters: {json.dumps(base)}\n\nConversation:\n{transcript}"
-        async with AsyncGroq(api_key=api_key, max_retries=0) as client:
-            response = await asyncio.wait_for(
-                client.chat.completions.create(
-                    model=os.getenv("GROQ_MODEL", "").strip() or "openai/gpt-oss-20b",
-                    messages=[
-                        {"role": "system", "content": SYSTEM_PROMPT},
-                        {"role": "user", "content": prompt},
-                    ],
-                    response_format={"type": "json_object"},
-                    reasoning_effort="low",
-        response = await asyncio.wait_for(
-            client.aio.models.generate_content(
-                model=os.getenv("GEMINI_MODEL") or DEFAULT_MODEL,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    response_mime_type="application/json",
-                    temperature=0,
-                ),
-                timeout=LLM_TIMEOUT_S,
-            )
-        data = json.loads(response.choices[0].message.content or "{}")
+        text = await _ask_groq(
+            api_key, SYSTEM_PROMPT, prompt, response_format={"type": "json_object"}, temperature=0
+        )
+        data = json.loads(text or "{}")
         merged = {**base, **{k: v for k, v in data.items() if v is not None}}
         return Preferences.model_validate(merged).model_dump(exclude_none=True)
     except (Exception, asyncio.TimeoutError) as exc:  # any LLM problem -> rule-based fallback
-        logger.warning("Groq extraction failed, using rules: %s", type(exc).__name__)
-    except (Exception, asyncio.TimeoutError) as exc:  # any LLM problem -> rule-based fallback
-        LOGGER.warning("Gemini parsing failed, using rules: %s: %s", type(exc).__name__, str(exc)[:300])
+        LOGGER.warning("Groq parsing failed, using rules: %s: %s", type(exc).__name__, str(exc)[:300])
         return None
 
 
@@ -313,10 +310,10 @@ UNUSED_DATA = {"safety": "crime", "schools": "school"}
 
 async def write_reply(messages: list[ChatMessage], prefs: Preferences, results: list[Any],
                       unused: list[str]) -> tuple[str, str]:
-    """(reply, writer). Gemini phrases the engine's results when a key is set; it cannot change
+    """(reply, writer). Groq phrases the engine's results when a key is set; it cannot change
     them, and a reply with any number not found in the results is discarded for the template."""
     fallback = template_reply(prefs, results, unused)
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key or not results:
         return fallback, "template"
     facts = {
@@ -334,43 +331,26 @@ async def write_reply(messages: list[ChatMessage], prefs: Preferences, results: 
     facts_text = json.dumps(facts)
     latest = next((m.content for m in reversed(messages) if m.role == "user"), "")
     try:
-        from google import genai
-        from google.genai import types
-
-        client = genai.Client(api_key=api_key)
-        response = await asyncio.wait_for(
-            client.aio.models.generate_content(
-                model=os.getenv("GEMINI_MODEL") or DEFAULT_MODEL,
-                contents=f"FACTS: {facts_text}\n\nUser's latest message: {latest}",
-                config=types.GenerateContentConfig(system_instruction=REPLY_PROMPT, temperature=0.3),
-            ),
-            timeout=LLM_TIMEOUT_S,
+        reply = await _ask_groq(
+            api_key, REPLY_PROMPT, f"FACTS: {facts_text}\n\nUser's latest message: {latest}", temperature=0.3
         )
-        reply = (response.text or "").strip()
         if reply and len(reply) < 1200 and _grounded(reply, facts_text):
             return reply, "llm"
-        LOGGER.warning("Gemini reply rejected (empty, too long or ungrounded); using template.")
+        LOGGER.warning("Groq reply rejected (empty, too long or ungrounded); using template.")
         return fallback, "template (llm reply rejected)"
     except (Exception, asyncio.TimeoutError) as exc:
-        LOGGER.warning("Gemini reply failed, using template: %s: %s", type(exc).__name__, str(exc)[:300])
+        LOGGER.warning("Groq reply failed, using template: %s: %s", type(exc).__name__, str(exc)[:300])
     return fallback, "template"
 
 
 async def llm_check() -> str:
-    """One tiny Gemini call; 'ok' or the error type and message (never the key)."""
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    """One tiny Groq call; 'ok' or the error type and message (never the key)."""
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
-        return "no GEMINI_API_KEY set"
+        return "no GROQ_API_KEY set"
     try:
-        from google import genai
-
-        client = genai.Client(api_key=api_key)
-        response = await asyncio.wait_for(
-            client.aio.models.generate_content(model=os.getenv("GEMINI_MODEL") or DEFAULT_MODEL,
-                                               contents="Reply with the single word OK."),
-            timeout=LLM_TIMEOUT_S,
-        )
-        return "ok" if response.text else "empty response"
+        text = await _ask_groq(api_key, None, "Reply with the single word OK.")
+        return "ok" if text else "empty response"
     except asyncio.TimeoutError:
         return f"timed out after {LLM_TIMEOUT_S:.0f} s"
     except Exception as exc:

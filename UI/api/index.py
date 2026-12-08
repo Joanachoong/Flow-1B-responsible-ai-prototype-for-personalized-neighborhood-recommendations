@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 
 def _load_local_env() -> None:
-    """Local dev only: read GEMINI_API_KEY / GEMINI_MODEL from UI/.env.local or the repo's .env
+    """Local dev only: read GROQ_API_KEY / GROQ_MODEL from UI/.env.local or the repo's .env
     (both git-ignored) when they aren't already set. On Vercel, set them in Project Settings."""
     ui = Path(__file__).resolve().parents[1]
     for path in (ui / ".env.local", ui.parent / ".env"):
@@ -22,7 +22,7 @@ def _load_local_env() -> None:
             continue
         for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
             key, sep, value = line.strip().partition("=")
-            if sep and key in ("GEMINI_API_KEY", "GEMINI_MODEL") and value and not os.getenv(key):
+            if sep and key in ("GROQ_API_KEY", "GROQ_MODEL") and value and not os.getenv(key):
                 os.environ[key] = value.strip().strip('"').strip("'")
 
 
@@ -33,7 +33,7 @@ from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 
 from _lib import engine_adapter, mcp_client, policy_gate  # noqa: E402
-from _lib.chat_agent import DEFAULT_MODEL, extract_preferences, llm_check, write_reply  # noqa: E402
+from _lib.chat_agent import extract_preferences, llm_check, model_name, write_reply  # noqa: E402
 from _lib.models import (  # noqa: E402
     ChatRequest,
     ChatResponse,
@@ -120,16 +120,12 @@ def _ranked_result(item: dict[str, Any], prefs: Preferences, best: dict[str, Any
 
 @app.get("/api/py/health")
 async def health(check_llm: bool = False) -> dict[str, Any]:
-    """?check_llm=true makes one tiny Gemini call and reports why it fails, if it does."""
+    """?check_llm=true makes one tiny Groq call and reports why it fails, if it does."""
     body: dict[str, Any] = {
         "status": "ok",
         "mcpConfigured": mcp_client.is_configured(),
-<<<<<<< HEAD
         "llmConfigured": bool(os.getenv("GROQ_API_KEY", "").strip()),
-=======
-        "llmConfigured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
-        "llmModel": os.getenv("GEMINI_MODEL") or DEFAULT_MODEL,
->>>>>>> origin/main
+        "llmModel": model_name(),
     }
     if check_llm:
         body["llmCheck"] = await llm_check()
@@ -202,7 +198,7 @@ async def chat(body: ChatRequest) -> ChatResponse:
         return ChatResponse(reply=refusal.reply, understoodFilters={}, results=[], meta=Meta())
     prefs, parser = await extract_preferences(body.messages, body.context)
     results, meta = await _score(prefs)
-    # The engine ranked; Gemini (if configured) only words the reply from those results.
+    # The engine ranked; Groq (if configured) only words the reply from those results.
     reply, writer = await write_reply(body.messages, prefs, results, policy_gate.unused_criteria(latest))
     return ChatResponse(
         reply=reply,

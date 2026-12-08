@@ -82,7 +82,7 @@ export interface ChatResponse {
   understoodFilters: Partial<Preferences>;
   results: ZipResult[];
   meta?: Meta;
-  /** "llm" when Gemini handled this turn, otherwise the rule-based / template fallback. */
+  /** "llm" when Groq handled this turn, otherwise the rule-based / template fallback. */
   parsedBy?: string | null;
   writtenBy?: string | null;
 }

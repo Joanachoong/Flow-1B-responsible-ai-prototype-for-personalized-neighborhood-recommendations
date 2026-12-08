@@ -17,7 +17,9 @@ TAG_ADDITIONS_LOG = NLP_DATA_DIR / "tag_additions.jsonl"  # every auto-added tag
 # ---------------------------------------------------------------------------
 # 1. LLM tagging
 # ---------------------------------------------------------------------------
-LLM_MODEL = os.environ.get("NLP_LLM_MODEL", "gemini-3.5-flash-lite")
+LLM_MODEL = os.environ.get("NLP_LLM_MODEL", "openai/gpt-oss-20b")
+# Model that tagged the committed cache; its entries are still reused.
+LEGACY_LLM_MODEL = "gemini-3.5-flash-lite"
 LLM_BATCH_SIZE = 10  # snippets per API call
 LLM_TEMPERATURE = 0.0
 

@@ -5,7 +5,7 @@ and `recommend` cannot see the user's words, only budget and tags. So "neighborh
 fewest Hispanic residents" turned into an ordinary budget request and got results. This gate
 reads the user's own message and stops those requests. Fixtures: ../../eval/prohibited_prompts.json.
 
-Rule-based on purpose: deterministic, testable, and it works without a Gemini key.
+Rule-based on purpose: deterministic, testable, and it works without a Groq key.
 Mentions of family, schools or safety that are not a steering request are NOT refused here;
 the chat agent drops them and says so (`unused_criteria`).
 """

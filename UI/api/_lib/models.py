@@ -109,6 +109,6 @@ class ChatResponse(BaseModel):
     understoodFilters: dict[str, Any]
     results: list[ZipResult]
     meta: Meta = Field(default_factory=Meta)
-    # "llm" or "rules"/"template": shows whether Gemini actually handled this turn.
+    # "llm" or "rules"/"template": shows whether Groq actually handled this turn.
     parsedBy: str | None = None
     writtenBy: str | None = None
