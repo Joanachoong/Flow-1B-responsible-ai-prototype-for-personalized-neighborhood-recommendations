@@ -5,7 +5,7 @@ import { ApiError, chat } from "@/lib/api";
 import { completePrefs, describePrefs, loadSurvey, prefsToSearchParams } from "@/lib/prefs";
 import type { ChatMessage, ChatResponse, Preferences } from "@/lib/types";
 import ZipCard from "./ZipCard";
-import { TypingIndicator } from "./states";
+import { DataNotes, TypingIndicator } from "./states";
 
 interface Turn {
   role: "user" | "assistant";
@@ -18,7 +18,7 @@ interface Turn {
 const EXAMPLES = [
   "Quiet area under $2,000 that allows dogs",
   "Lively spot near the Metrorail, studio, about $2,500",
-  "Safe 3-bedroom house for a family of four under $3,500",
+  "Just me, near Coconut Grove, about $3,000",
 ];
 
 function UnderstoodFilters({ filters }: { filters: Partial<Preferences> }) {
@@ -60,9 +60,20 @@ function AssistantTurn({ turn, onRetry }: { turn: Turn; onRetry: () => void }) {
           {res.results.map((r) => (
             <ZipCard key={r.zip} result={r} variant="full" mapHref={`/?${prefsToSearchParams(full, r.zip)}`} />
           ))}
+          <DataNotes warnings={res.meta?.warnings} />
         </div>
       )}
     </div>
+  );
+}
+
+function NewChatIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2}
+      strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
   );
 }
 
@@ -71,11 +82,22 @@ export default function ChatPage() {
   const [input, setInput] = useState("");
   const [waiting, setWaiting] = useState(false);
   const [survey, setSurvey] = useState<Preferences | null>(null);
+  // The user can start this chat without their quiz answers ("Start from scratch").
+  const [useSurvey, setUseSurvey] = useState(true);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // Continue from the onboarding survey, if the user took it.
   useEffect(() => setSurvey(loadSurvey()), []);
+  const context = useSurvey ? survey : null;
+
+  // "New chat": clear the conversation (and any half-typed message) and start over.
+  const newChat = () => {
+    if (waiting) return;
+    setTurns([]);
+    setInput("");
+    inputRef.current?.focus();
+  };
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -89,7 +111,7 @@ export default function ChatPage() {
       .filter((t) => !t.failed)
       .map((t) => ({ role: t.role, content: t.content }));
     try {
-      const response = await chat(messages, survey ?? undefined);
+      const response = await chat(messages, context ?? undefined);
       setTurns([...history, { role: "assistant", content: response.reply, response }]);
     } catch (err) {
       const reason = err instanceof ApiError ? err.message : "";
@@ -117,19 +139,61 @@ export default function ChatPage() {
 
   return (
     <div className="mx-auto flex h-[calc(100dvh-3.5rem)] w-full max-w-3xl flex-none flex-col px-4">
+      {/* Header with "New chat", where chat apps usually put it (top right) */}
+      <div className="flex items-center justify-end border-b border-sand py-2">
+        <button
+          type="button"
+          onClick={newChat}
+          disabled={waiting || turns.length === 0}
+          title="Start a new conversation"
+          className="inline-flex items-center gap-1.5 rounded-full border border-sand bg-paper px-3 py-1.5 text-sm text-ink transition hover:border-ink disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <NewChatIcon />
+          New chat
+        </button>
+      </div>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto py-6" aria-live="polite">
         {/* Welcome (always shown) */}
         <div className="space-y-3">
           <h1 className="font-display text-3xl text-ink">Tell me what you&apos;re looking for</h1>
           <p className="text-muted">
-            Describe your budget, pets, vibe or commute in plain English. I&apos;ll score every Miami zip with the same
-            engine as the Map and show you the top 5 — with reasons.
+            Tired of filtering and deciding yourself? Describe your budget, pets, vibe or commute in plain English.
           </p>
-          {survey && (
-            <div className="rounded-xl border border-sand bg-paper/70 p-3 text-sm">
-              <span className="text-muted">Continuing from your quiz: </span>
-              <span className="text-ink">{describePrefs(survey).join(" · ")}</span>
+          {survey && useSurvey && (
+            <div className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-sand bg-paper/70 p-3 text-sm">
+              <div>
+                <span className="text-muted">Starting from your quiz answers: </span>
+                <span className="text-ink">{describePrefs(survey).join(" · ")}</span>
+                <p className="mt-1 text-xs text-faint">
+                  Anything you type updates these, e.g. “budget $3,000” or “just me, no roommates”.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setUseSurvey(false);
+                  newChat();
+                }}
+                className="shrink-0 rounded-full px-2 py-1 text-xs text-muted underline underline-offset-2 hover:text-ink"
+              >
+                Start from scratch
+              </button>
             </div>
+          )}
+          {survey && !useSurvey && (
+            <p className="text-xs text-faint">
+              Not using your quiz answers.{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  setUseSurvey(true);
+                  newChat();
+                }}
+                className="underline underline-offset-2 hover:text-ink"
+              >
+                Use them again
+              </button>
+            </p>
           )}
           {turns.length === 0 && (
             <div className="flex flex-col gap-2 pt-2 sm:flex-row sm:flex-wrap">

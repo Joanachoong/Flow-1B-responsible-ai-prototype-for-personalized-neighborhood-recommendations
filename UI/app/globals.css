@@ -12,6 +12,7 @@
   --color-muted: #66645e;
   --color-faint: #86827b;
   --color-sage: #71845c;
+  --color-top: #3f7b46; /* the #1 result */
   --color-teal: #3f7e70;
   --color-clay: #a75f48;
   --color-ochre: #a77a24;
@@ -65,6 +66,12 @@ input[type="range"] {
   font-size: 13px;
   border: 2px solid var(--color-paper);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.rank-badge.is-top {
+  background: var(--color-top);
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
 }
 .rank-badge.is-selected {
   background: var(--color-clay);

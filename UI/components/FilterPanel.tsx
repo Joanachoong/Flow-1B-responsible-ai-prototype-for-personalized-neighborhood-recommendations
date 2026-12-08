@@ -1,6 +1,6 @@
 "use client";
 
-import { BEDROOM_LABELS, BUDGET, HOUSING_LABELS, VIBE_LABELS, WEIGHT_LABELS } from "@/lib/prefs";
+import { BEDROOM_LABELS, BUDGET, HOUSING_LABELS, RANKED_WEIGHTS, VIBE_LABELS, WEIGHT_LABELS } from "@/lib/prefs";
 import type { Bedrooms, HousingType, Preferences, Vibe, Weights } from "@/lib/types";
 import { Spinner } from "./states";
 
@@ -8,6 +8,9 @@ interface Props {
   prefs: Preferences;
   onChange: (p: Preferences) => void;
   onApply: () => void;
+  /** Live count of zips that fit the current filters (before Apply), like "Show 56 results". */
+  matches?: { matched: number; total: number } | null;
+  counting?: boolean;
   onReset: () => void;
   loading: boolean;
 }
@@ -56,7 +59,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 }
 
 // MAP-2: every PRD filter, each with a default. MAP-3: Apply disabled + spinner while loading.
-export default function FilterPanel({ prefs, onChange, onApply, onReset, loading }: Props) {
+export default function FilterPanel({ prefs, onChange, onApply, onReset, loading, matches, counting }: Props) {
   const set = <K extends keyof Preferences>(key: K, value: Preferences[K]) => onChange({ ...prefs, [key]: value });
   const setWeight = (key: keyof Weights, value: number) => onChange({ ...prefs, weights: { ...prefs.weights, [key]: value } });
 
@@ -100,7 +103,7 @@ export default function FilterPanel({ prefs, onChange, onApply, onReset, loading
         </div>
       </Field>
 
-      <Field label="Housing type">
+      <Field label="Housing type" hint="not used in ranking yet">
         <Segmented<HousingType>
           label="Housing type"
           value={prefs.housingType}
@@ -109,7 +112,7 @@ export default function FilterPanel({ prefs, onChange, onApply, onReset, loading
         />
       </Field>
 
-      <Field label="Bedrooms">
+      <Field label="Bedrooms" hint="sets the rent we compare to your budget">
         <Segmented<Bedrooms>
           label="Bedrooms"
           value={prefs.bedrooms}
@@ -155,10 +158,25 @@ export default function FilterPanel({ prefs, onChange, onApply, onReset, loading
           How much do these matter? <span className="float-right transition group-open:rotate-180">⌄</span>
         </summary>
         <div className="mt-3 space-y-3">
-          {(Object.keys(WEIGHT_LABELS) as (keyof Weights)[]).map((key) => (
-            <div key={key} className="grid grid-cols-[1fr_auto] items-center gap-x-3">
+          {RANKED_WEIGHTS.map((key) => (
+            <div key={key} className="grid grid-cols-[1fr_auto_auto] items-center gap-x-2">
               <span className="text-xs text-ink">{WEIGHT_LABELS[key]}</span>
-              <span className="text-xs tabular-nums text-muted">{prefs.weights[key]}/5</span>
+              <span className="text-xs tabular-nums text-muted">
+                {prefs.weights[key] === 0 ? "—" : `${prefs.weights[key]}/5`}
+              </span>
+              {/* "Anything works": one tap sets this to 0; tap again to bring it back */}
+              <button
+                type="button"
+                aria-pressed={prefs.weights[key] === 0}
+                onClick={() => setWeight(key, prefs.weights[key] === 0 ? 3 : 0)}
+                className={`rounded-full border px-2 py-0.5 text-[11px] transition ${
+                  prefs.weights[key] === 0
+                    ? "border-ink bg-ink text-paper"
+                    : "border-sand text-muted hover:border-ink hover:text-ink"
+                }`}
+              >
+                Doesn&apos;t matter
+              </button>
               <input
                 type="range"
                 aria-label={`${WEIGHT_LABELS[key]} importance`}
@@ -167,10 +185,13 @@ export default function FilterPanel({ prefs, onChange, onApply, onReset, loading
                 step={1}
                 value={prefs.weights[key]}
                 onChange={(e) => setWeight(key, Number(e.target.value))}
-                className="col-span-2 w-full"
+                className={`col-span-3 w-full ${prefs.weights[key] === 0 ? "opacity-40" : ""}`}
               />
             </div>
           ))}
+          <p className="text-[11px] text-faint">
+            We have no crime or school data, so safety and schools are not part of the ranking.
+          </p>
         </div>
       </details>
 
@@ -181,7 +202,14 @@ export default function FilterPanel({ prefs, onChange, onApply, onReset, loading
           className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-ink px-5 py-2.5 text-sm font-medium text-paper transition hover:bg-ink-2 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {loading && <Spinner />}
-          {loading ? "Finding zips…" : "Apply"}
+          {loading
+            ? "Finding zips…"
+            : matches
+              ? matches.matched === 0
+                ? "No matches — try a higher budget"
+                : `Show ${matches.matched} match${matches.matched === 1 ? "" : "es"}`
+              : "Apply"}
+          {!loading && counting && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-paper/70" aria-hidden />}
         </button>
         <button
           type="button"
@@ -192,6 +220,11 @@ export default function FilterPanel({ prefs, onChange, onApply, onReset, loading
           Reset
         </button>
       </div>
+      {matches && !loading && (
+        <p className="-mt-3 text-center text-xs text-faint" aria-live="polite">
+          {matches.matched} of {matches.total} Miami-Dade zips fit these filters
+        </p>
+      )}
     </form>
   );
 }

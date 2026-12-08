@@ -61,11 +61,13 @@ Never put secrets in `NEXT_PUBLIC_*` variables.
 2. The framework is detected as Next.js ([vercel.json](vercel.json) pins it). `api/index.py` is deployed automatically as a Python function from [requirements.txt](requirements.txt).
 3. Add the environment variables above. For the first deploy, `NEXT_PUBLIC_USE_MOCK=true` gives a working demo URL straight away.
 4. Point the project at the branch you want to deploy, or merge `joana` into `main`.
+5. **Bundle the engine.** With Root Directory set to `UI`, the Python function contains only files under `UI/`, so `../src` and `../data` are missing on Vercel (the live site then answers "Recommendation engine not connected yet."). Run `python UI/scripts/sync_engine.py` and commit `UI/api/_engine/`. Re-run it whenever `src/` or `data/` changes.
+6. Set `NEXT_PUBLIC_USE_MOCK=false` for real recommendations, then redeploy. `/api/py/health` should show `"mcpConfigured": true`.
 
 ## How the UI connects to the MCP server
 
-[api/_lib/mcp_client.py](api/_lib/mcp_client.py) is the only file that talks to MCP. It launches
-`python -m flow_neighborhoods.mcp_server` from the repo root (with `src/` on `PYTHONPATH`) and calls:
+[api/_lib/mcp_client.py](api/_lib/mcp_client.py) is the only file that talks to MCP. On Vercel (and locally, once the bundle exists) it runs the bundled server in `api/_engine/` in the same process. Without the bundle, it launches
+`python -m flow_neighborhoods.mcp_server` from the repo root (with `src/` on `PYTHONPATH`). Either way it calls:
 
 | UI route | MCP tool | What the UI sends |
 |---|---|---|
@@ -81,7 +83,12 @@ those UI settings are not sent, and it returns at most 5 ZIPs.
 passes it as `FLOW_DATA_DIR`. Nothing in `data/` or `src/` is changed.
 
 **Vercel:** with Root Directory = `UI`, the deployment does not include `../src` or `../data`, so
-the local launch is not available there. Deploy the MCP server separately and set `MCP_SERVER_URL`.
+the local launch is not available there. It runs the bundled copy in `api/_engine/` instead (step 5
+above); re-run `scripts/sync_engine.py` after any change to `src/` or `data/`.
+
+**Warnings:** the engine's caveats for each search (HUD benchmark rents, what each score measures,
+demo text) are passed through as `meta.warnings` and shown under the results ("About this data").
+The UI hides only the `also_consider` note, because it does not show those areas yet.
 
 > **Data gap for whoever builds the engine:** the PRD's extra filters assume `crime_index`, `school_rating` and housing-type shares. None of these are in `data/cleaned/` yet. What exists: rent by bedroom count (`hud_*`, `zori_latest_rent`), `quiet`, `social`, `pet_friendly`, `walkable`, `transit` and transit stop counts.
 
@@ -108,7 +115,7 @@ npm run typecheck && npm run build
 ## Notes
 
 - **Chat follow-ups (CHAT-4):** the backend is stateless. The browser sends the whole conversation plus any onboarding answers, and the backend re-derives the filters each turn. "Make it livelier" adds one to the vibe.
-- **Map and Chat consistency (AT-7):** chat turns the conversation into the same `Preferences` object and calls the same `score_zips` tool as the Map.
+- **Map and Chat consistency (AT-7):** chat turns the conversation into the same `Preferences` object and calls the same `recommend` tool as the Map.
 - **Mock mode:** chat always returns the same sample answer, and the Map's sample ranking only applies the budget. Both behave properly once the MCP server is connected.
 - **Score colours:** the 5-step map scale spans the score range of the current results, so the five zips are always visually distinct. The legend shows the actual ranges.
 - **Map tiles:** OpenStreetMap's tile policy is meant for light use. For heavier traffic, set `NEXT_PUBLIC_MAP_TILE_URL` to a keyed provider.

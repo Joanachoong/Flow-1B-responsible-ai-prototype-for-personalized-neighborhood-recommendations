@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, recommend, zipDetails } from "@/lib/api";
+import { ApiError, matchCount, recommend, zipDetails } from "@/lib/api";
 import type { Preset } from "@/lib/presets";
 import {
   clearSurveyProgress,
@@ -29,7 +29,7 @@ import OnboardingSurvey from "./OnboardingSurvey";
 import PresetButtons from "./PresetButtons";
 import ZipCard from "./ZipCard";
 import ZipDetailPanel from "./ZipDetailPanel";
-import { EmptyResult, ErrorRetry, Spinner } from "./states";
+import { DataNotes, EmptyResult, ErrorRetry, Spinner } from "./states";
 
 // Leaflet needs `window`: never render it on the server (PRD risk mitigation).
 const MapView = dynamic(() => import("./MapView"), {
@@ -72,11 +72,59 @@ export default function MapPage() {
   // False until the first-load check has run, so a refresh mid-quiz never flashes the map.
   const [checked, setChecked] = useState(false);
 
+  // Live "N matches" while the user adjusts filters (debounced; the latest request wins).
+  const [matches, setMatches] = useState<{ matched: number; total: number } | null>(null);
+  const [counting, setCounting] = useState(false);
+  const countId = useRef(0);
+  useEffect(() => {
+    const id = ++countId.current;
+    setCounting(true);
+    const timer = setTimeout(() => {
+      matchCount(prefs)
+        .then((m) => id === countId.current && setMatches(m))
+        .catch(() => id === countId.current && setMatches(null))
+        .finally(() => id === countId.current && setCounting(false));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [prefs]);
+
+  // How many ranked zips to show: the top results plus "more options" from the slider.
+  const [showN, setShowN] = useState(5);
+  // Wide screens: the top results are cards ON the map. Narrow screens keep them in the panel.
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 1100px)");
+    const update = () => setWide(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  // The collapsible "more options" list at the map's bottom-right, and the height it takes.
+  const [moreOpen, setMoreOpen] = useState(true);
+  const [moreHeight, setMoreHeight] = useState(0);
+  const moreRef = useRef<HTMLDivElement>(null);
+
   const requestId = useRef(0);
   const detailRequestId = useRef(0);
   const lastRequest = useRef<{ prefs: Preferences; presetId?: string; zip?: string } | null>(null);
   const results = useMemo(() => response?.results ?? [], [response]);
-  const scale = useMemo(() => makeScoreScale(results.map((r) => r.score)), [results]);
+  const others = useMemo(() => response?.others ?? [], [response]);
+  const maxShown = results.length + others.length;
+  const extra = useMemo(() => others.slice(0, Math.max(0, showN - results.length)), [others, showN, results.length]);
+  // Everything drawn on the map and listed in the panel.
+  const visible = useMemo(() => [...results, ...extra], [results, extra]);
+  const scale = useMemo(() => makeScoreScale(visible.map((r) => r.score)), [visible]);
+
+  useEffect(() => {
+    const el = moreRef.current;
+    if (!el) {
+      setMoreHeight(0);
+      return;
+    }
+    const observer = new ResizeObserver(() => setMoreHeight(el.offsetHeight + 12));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [extra.length, moreOpen, selectedZip, wide]);
 
   // MAP-1: zip boundaries are a static asset, drawn before any API call.
   useEffect(() => {
@@ -101,6 +149,7 @@ export default function MapPage() {
     lastRequest.current = { prefs: p, ...opts };
     setStatus("loading");
     setError("");
+    setShowN(5);
     setSelectedZip(null);
     setDetail({ result: null, loading: false, error: null });
     try {
@@ -110,7 +159,7 @@ export default function MapPage() {
       setStatus("ok");
       syncUrl(p, opts.zip);
       if (opts.zip) {
-        const hit = res.results.find((r) => r.zip === opts.zip);
+        const hit = [...res.results, ...(res.others ?? [])].find((r) => r.zip === opts.zip);
         setSelectedZip(opts.zip);
         if (hit) setDetail({ result: hit, loading: false, error: null });
         else loadDetail(opts.zip, p);
@@ -177,7 +226,7 @@ export default function MapPage() {
 
   const select = (zip: string) => {
     setSelectedZip(zip);
-    const hit = results.find((r) => r.zip === zip);
+    const hit = [...results, ...others].find((r) => r.zip === zip);
     if (hit) {
       detailRequestId.current++; // drop any in-flight detail fetch
       setDetail({ result: hit, loading: false, error: null });
@@ -232,7 +281,6 @@ export default function MapPage() {
         <div>
           <h1 className="font-display text-2xl leading-tight text-ink">Where in Miami fits you?</h1>
           <p className="mt-1 text-sm text-muted">
-            Set what matters, press Apply, and we&apos;ll map your five best zip codes — with the reasons.{" "}
             <button type="button" onClick={() => openSurvey(prefs)} className="underline underline-offset-2 hover:text-ink">
               Retake the quick quiz
             </button>
@@ -241,7 +289,15 @@ export default function MapPage() {
 
         <PresetButtons onPick={pickPreset} disabled={status === "loading"} />
 
-        <FilterPanel prefs={prefs} onChange={setPrefs} onApply={() => apply(prefs)} onReset={reset} loading={status === "loading"} />
+        <FilterPanel
+          prefs={prefs}
+          onChange={setPrefs}
+          onApply={() => apply(prefs)}
+          onReset={reset}
+          loading={status === "loading"}
+          matches={matches}
+          counting={counting}
+        />
 
         <section aria-live="polite" className="space-y-2">
           {status === "loading" && (
@@ -269,13 +325,69 @@ export default function MapPage() {
                 )}
               </div>
               <p className="text-xs text-faint">{describePrefs(response?.appliedFilters ?? prefs).join(" · ")}</p>
-              <ol className="space-y-2">
-                {results.map((r) => (
-                  <li key={r.zip}>
-                    <ZipCard result={r} selected={r.zip === selectedZip} onSelect={select} swatch={scale.color(r.score)} />
-                  </li>
-                ))}
-              </ol>
+              {!!response?.meta.drivers?.length && (
+                <div className="rounded-lg bg-paper/60 px-3 py-2 text-xs">
+                  <span className="text-muted">What shaped these results: </span>
+                  <span className="text-ink">{response.meta.drivers.join(" · ")}</span>
+                  <p className="mt-1 text-faint">
+                    To see different areas, change the vibe, lower transit/walkability, or name a neighborhood in the
+                    chatbot.
+                  </p>
+                </div>
+              )}
+              <DataNotes warnings={response?.meta.warnings} />
+
+              {wide ? (
+                <p className="text-sm text-muted">Your top {results.length} are on the map, beside each zip. Click a card for the full details.</p>
+              ) : (
+                /* Narrow screens: top results stacked in the panel, already open */
+                <ol className="space-y-3">
+                  {results.map((r) => (
+                    <li key={r.zip}>
+                      <ZipCard result={r} variant="open" selected={r.zip === selectedZip} onSelect={select}
+                        swatch={scale.color(r.score)} />
+                    </li>
+                  ))}
+                </ol>
+              )}
+
+              {/* Explore beyond the top results: real ranks and scores from the engine */}
+              {others.length > 0 && (
+                <div className="space-y-2 rounded-xl border border-sand bg-paper/60 p-3">
+                  <label htmlFor="show-more" className="flex items-baseline justify-between text-sm text-ink">
+                    <span className="font-medium">Show more options</span>
+                    <span className="text-xs text-muted tabular-nums">
+                      top {Math.min(showN, maxShown)} of {response?.meta.matched ?? maxShown} in budget
+                    </span>
+                  </label>
+                  <input
+                    id="show-more"
+                    type="range"
+                    min={results.length}
+                    max={maxShown}
+                    step={1}
+                    value={Math.min(showN, maxShown)}
+                    onChange={(e) => {
+                      setShowN(Number(e.target.value));
+                      setMoreOpen(true);
+                    }}
+                    className="w-full accent-[var(--color-ink)]"
+                  />
+                  <p className="text-xs text-faint">
+                    Adds the next-best zips to the map{wide ? ", listed at the bottom right" : ""}. Hover or click any
+                    zip on the map to see its rank and why.
+                  </p>
+                  {!wide && extra.length > 0 && (
+                    <ol className="space-y-2">
+                      {extra.map((r) => (
+                        <li key={r.zip}>
+                          <ZipCard result={r} selected={r.zip === selectedZip} onSelect={select} swatch={scale.color(r.score)} />
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
+              )}
             </>
           )}
         </section>
@@ -283,18 +395,60 @@ export default function MapPage() {
 
       <section className="relative min-h-[420px] flex-1 max-md:h-[70vh]">
         {geo ? (
-          <MapView geo={geo} results={results} selectedZip={selectedZip} onSelect={select} scale={scale} />
+          <MapView
+            geo={geo}
+            results={visible}
+            allScores={response?.allScores}
+            selectedZip={selectedZip}
+            onSelect={select}
+            scale={scale}
+            cards={wide && status === "ok" ? results : []}
+            bottomRightReserve={wide && extra.length > 0 && !selectedZip ? moreHeight : 0}
+          />
         ) : (
           <div className="grid h-full place-items-center bg-cream-2 text-sm text-muted">
             {geoError ? "Couldn't load zip boundaries. Refresh to try again." : "Loading map…"}
           </div>
         )}
 
-        {results.length > 0 && (
+        {visible.length > 0 && (
           <div className="pointer-events-none absolute bottom-4 left-3 z-[500]">
             <div className="pointer-events-auto">
               <Legend scale={scale} />
             </div>
+          </div>
+        )}
+
+        {wide && extra.length > 0 && !selectedZip && (
+          <div
+            ref={moreRef}
+            className="absolute right-3 bottom-3 z-[600] flex max-h-[45%] w-[300px] flex-col overflow-hidden rounded-2xl border border-sand bg-paper/95 shadow-[0_10px_40px_rgba(61,61,61,0.15)] backdrop-blur"
+          >
+            <button
+              type="button"
+              onClick={() => setMoreOpen((o) => !o)}
+              aria-expanded={moreOpen}
+              className="flex items-center justify-between px-4 py-2.5 text-left text-sm"
+            >
+              <span>
+                <span className="font-medium text-ink">More options</span>
+                <span className="ml-2 text-xs text-muted">
+                  #{results.length + 1}–#{results.length + extra.length}
+                </span>
+              </span>
+              <span className={`text-muted transition ${moreOpen ? "rotate-180" : ""}`} aria-hidden>
+                ⌃
+              </span>
+            </button>
+            {moreOpen && (
+              <ol className="min-h-0 space-y-2 overflow-y-auto border-t border-sand p-2">
+                {extra.map((r) => (
+                  <li key={r.zip}>
+                    <ZipCard result={r} selected={r.zip === selectedZip} onSelect={select} swatch={scale.color(r.score)} />
+                  </li>
+                ))}
+              </ol>
+            )}
           </div>
         )}
 

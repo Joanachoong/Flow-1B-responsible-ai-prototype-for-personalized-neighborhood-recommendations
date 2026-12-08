@@ -75,7 +75,7 @@ function StepSlider({ labels, index, onChange, ariaLabel }: { labels: string[]; 
 
 // Flow 1 onboarding: full-screen, quick, skippable; answers prefill the Map filters.
 export default function OnboardingSurvey({ initial, initialStep = 0, initialPet, onComplete, onSkip, onContinueInChat }: Props) {
-  const [p, setP] = useState<Preferences>({ ...initial, householdSize: initial.householdSize ?? 1, bathrooms: initial.bathrooms ?? 1 });
+  const [p, setP] = useState<Preferences>({ ...initial, householdSize: initial.householdSize ?? 1 });
   const [step, setStep] = useState(initialStep);
   const [pet, setPet] = useState<SurveyPet>(initialPet ?? (initial.petFriendly ? "dog" : "none"));
   const update = (patch: Partial<Preferences>) => setP((prev) => ({ ...prev, ...patch }));
@@ -161,8 +161,8 @@ export default function OnboardingSurvey({ initial, initialStep = 0, initialPet,
       ),
     },
     {
-      title: "Bedrooms and bathrooms?",
-      subtitle: "We'll check rents for that size.",
+      title: "How many bedrooms?",
+      subtitle: "We'll compare rents for that size with your budget.",
       body: (
         <div className="space-y-6">
           <Cards<Bedrooms>
@@ -175,20 +175,6 @@ export default function OnboardingSurvey({ initial, initialStep = 0, initialPet,
             isActive={(v) => p.bedrooms === v}
             onPick={(v) => update({ bedrooms: v })}
           />
-          <div className="flex items-center justify-center gap-3">
-            <span className="text-sm text-muted">Bathrooms</span>
-            {[1, 2, 3].map((n) => (
-              <button
-                key={n}
-                type="button"
-                aria-pressed={p.bathrooms === n}
-                onClick={() => update({ bathrooms: n })}
-                className={`h-10 w-14 rounded-full border-2 text-sm transition ${p.bathrooms === n ? "border-ink bg-paper" : "border-sand hover:border-faint"}`}
-              >
-                {n === 3 ? "3+" : n}
-              </button>
-            ))}
-          </div>
         </div>
       ),
     },

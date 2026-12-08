@@ -19,7 +19,9 @@ interface Props {
 
 // DET-1..DET-5
 export default function ZipDetailPanel({ zip, name, result, swatch, loading, error, onClose, onRetry }: Props) {
-  const inTop = !!result && result.rank > 0;
+  // rank 0 = not scored (over budget or missing data); rank 1-5 = top results; 6+ = more options.
+  const scored = !!result && result.rank > 0;
+  const inTop = scored && result.rank <= 5;
   return (
     <aside
       aria-label={`Details for ${zip}`}
@@ -29,23 +31,26 @@ export default function ZipDetailPanel({ zip, name, result, swatch, loading, err
         {result && (
           <span
             className="grid h-10 w-10 shrink-0 place-items-center rounded-full font-semibold text-paper"
-            style={{ background: inTop ? "var(--color-ink)" : "var(--color-faint)" }}
+            style={{
+              background:
+                result.rank === 1 ? "var(--color-top)" : inTop ? "var(--color-ink)" : scored ? "var(--color-muted)" : "var(--color-faint)",
+            }}
           >
-            {inTop ? `#${result.rank}` : "–"}
+            {scored ? `#${result.rank}` : "–"}
           </span>
         )}
         <div className="min-w-0 flex-1">
           <h2 className="font-display text-xl leading-tight text-ink">{result?.neighborhood || name}</h2>
           <p className="text-sm text-muted">
             {zip}
-            {result && !inTop && " · not in your top 5"}
+            {result && scored && !inTop && ` · #${result.rank} in your budget, outside your top 5`}
+            {result && !scored && " · not scored: over your budget"}
           </p>
         </div>
         {result && (
           <div className="text-right">
             <div className="flex items-center gap-1.5">
-              {swatch && <span className="h-2.5 w-2.5 rounded-full" style={{ background: swatch }} />}
-              <span className="font-display text-2xl leading-none">{Math.round(result.score)}</span>
+              <span className="font-display text-2xl leading-none">{scored ? Math.round(result.score) : "—"}</span>
             </div>
             <div className="text-[10px] uppercase tracking-wide text-faint">score / 100</div>
           </div>

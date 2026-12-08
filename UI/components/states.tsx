@@ -17,6 +17,26 @@ export function EmptyResult() {
   );
 }
 
+/** The engine's caveats for a search. The first line is always shown; the engine's own notes
+ *  (rent basis, what each score measures, demo text) open on request. */
+export function DataNotes({ warnings }: { warnings?: string[] }) {
+  return (
+    <details className="group rounded-lg border border-sand bg-paper/60 px-3 py-2 text-xs text-muted">
+      <summary className="cursor-pointer list-none">
+        Rents are HUD benchmarks for the unit size, not listings; real prices and availability aren&apos;t
+        checked. <span className="underline decoration-dotted">About this data</span>
+      </summary>
+      {!!warnings?.length && (
+        <ul className="mt-2 list-disc space-y-1 pl-4 text-faint">
+          {warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
+    </details>
+  );
+}
+
 export function ErrorRetry({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <div role="alert" className="rounded-xl border border-clay/30 bg-clay/5 p-4 text-sm">

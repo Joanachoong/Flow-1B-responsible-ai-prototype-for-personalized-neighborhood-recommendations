@@ -18,15 +18,14 @@ export const PRESETS: Preset[] = [
   },
   {
     id: "young-family",
-    label: "Young family",
-    description: "≤ $3,500 · 3+ bed house · safety & schools",
+    label: "Quiet & roomy",
+    description: "≤ $3,500 · 3 bed · very quiet",
     prefs: {
       ...DEFAULT_PREFS,
       budgetMax: 3500,
       bedrooms: 3,
-      housingType: "house",
-      vibe: 2,
-      weights: { safety: 5, transit: 2, schools: 5, amenities: 3 },
+      vibe: 1,
+      weights: { safety: 0, transit: 2, schools: 0, amenities: 3 },
     },
   },
   {

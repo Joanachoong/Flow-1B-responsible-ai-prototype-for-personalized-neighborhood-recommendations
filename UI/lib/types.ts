@@ -25,6 +25,13 @@ export interface Preferences {
   /** Optional context from the onboarding survey (not part of the PRD's core filters). */
   householdSize?: number;
   bathrooms?: number;
+  /** Neighborhood names to be close to, e.g. ["Coconut Grove"] (up to 3). */
+  near?: string[];
+}
+
+export interface ScoreEntry {
+  rank: number;
+  score: number;
 }
 
 export interface ZipFeature {
@@ -49,12 +56,20 @@ export interface ZipResult {
 export interface Meta {
   zipsScored: number;
   matched: number;
+  /** What the engine ranked on, e.g. "Transit · nice to have", "Rent for a 2-bedroom". */
+  drivers?: string[];
+  /** The engine's caveats for this search (rent basis, proxies, demo text). */
+  warnings?: string[];
 }
 
 export interface RecommendResponse {
   results: ZipResult[];
   appliedFilters: Partial<Preferences>;
   meta: Meta;
+  /** In-budget zips ranked after the top results (ranks 6..25), with data and reasons. */
+  others?: ZipResult[];
+  /** Rank and score of every in-budget zip (for map tooltips). Missing = over budget / unscored. */
+  allScores?: Record<string, ScoreEntry>;
 }
 
 export interface ChatMessage {
@@ -67,4 +82,7 @@ export interface ChatResponse {
   understoodFilters: Partial<Preferences>;
   results: ZipResult[];
   meta?: Meta;
+  /** "llm" when Gemini handled this turn, otherwise the rule-based / template fallback. */
+  parsedBy?: string | null;
+  writtenBy?: string | null;
 }
